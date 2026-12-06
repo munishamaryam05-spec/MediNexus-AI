@@ -1,0 +1,1295 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { SupabaseClient } from '@supabase/supabase-js';
+import {
+  AppNotification,
+  AuditLog,
+  ClinicalCriticality,
+  ConsumptionRecord,
+  ExpiryRiskItem,
+  Hospital,
+  Medicine,
+  MedicineBatch,
+  Profile,
+  PurchaseOrder,
+  StockMovement,
+  StockoutPrediction,
+  Supplier,
+  SupplierMedicine,
+  TransferRequest,
+  UserRole,
+} from '@/types';
+import {
+  SEED_AUDIT_LOGS,
+  SEED_BATCHES,
+  SEED_CONSUMPTION,
+  SEED_HOSPITALS,
+  SEED_MEDICINES,
+  SEED_MOVEMENTS,
+  SEED_NOTIFICATIONS,
+  SEED_PROFILES,
+  SEED_PURCHASE_ORDERS,
+  SEED_SUPPLIER_MEDICINES,
+  SEED_SUPPLIERS,
+  SEED_TRANSFERS,
+} from '@/data/seedData';
+import { DATA_MODE, supabase } from '@/integrations/supabase/client';
+import { computeStockoutPrediction } from '@/services/predictionEngine';
+import { computeExpiryRisks } from '@/services/expiryEngine';
+import {
+  fetchAllSupabaseData,
+  sbCreateTransferRequest,
+  sbInsertAuditLog,
+  sbRpcAdminApproveTransfer,
+  sbRpcAdminRejectTransfer,
+  sbRpcDispatchTransfer,
+  sbRpcReceiveTransfer,
+  sbRpcReserveTransfer,
+  sbRpcSourceRejectTransfer,
+} from '@/services/supabaseDataService';
+import { useSupabaseRealtime } from '@/hooks/useSupabaseRealtime';
+
+interface ActorInfo {
+  id: string;
+  name: string;
+  role: UserRole;
+  hospitalId: string | null;
+}
+
+interface DataContextValue {
+  loading: boolean;
+  error: string | null;
+  refreshData: () => Promise<void>;
+  hospitals: Hospital[];
+  medicines: Medicine[];
+  batches: MedicineBatch[];
+  movements: StockMovement[];
+  consumptionRecords: ConsumptionRecord[];
+  suppliers: Supplier[];
+  supplierMedicines: SupplierMedicine[];
+  purchaseOrders: PurchaseOrder[];
+  transfers: TransferRequest[];
+  notifications: AppNotification[];
+  auditLogs: AuditLog[];
+  profiles: Profile[];
+  predictions: StockoutPrediction[];
+  expiryRisks: ExpiryRiskItem[];
+
+  // Inventory actions
+  addMedicine: (med: Omit<Medicine, 'id'>, actor: ActorInfo) => Medicine;
+  editMedicine: (id: string, updates: Partial<Medicine>, actor: ActorInfo) => void;
+  updateMedicineCriticality: (id: string, criticality: ClinicalCriticality, actor: ActorInfo) => void;
+  receiveStock: (
+    params: {
+      hospitalId: string;
+      medicineId: string;
+      batchNumber: string;
+      supplierId: string;
+      quantity: number;
+      unitCost: number;
+      expiryDate: string;
+      reason: string;
+    },
+    actor: ActorInfo
+  ) => void;
+  recordStockIssue: (
+    params: { batchId: string; quantity: number; reason: string; isConsumption?: boolean; department?: string },
+    actor: ActorInfo
+  ) => { ok: boolean; error?: string };
+  adjustStock: (
+    params: { batchId: string; quantityDelta: number; quarantineDelta?: number; reason: string },
+    actor: ActorInfo
+  ) => { ok: boolean; error?: string };
+
+  // Redistribution workflow
+  createTransferRequest: (
+    params: {
+      requestingHospitalId: string;
+      sourceHospitalId: string;
+      medicineId: string;
+      quantity: number;
+      priority: 'emergency' | 'high' | 'normal';
+      reason: string;
+    },
+    actor: ActorInfo
+  ) => { ok: boolean; transfer?: TransferRequest; error?: string };
+  approveTransferBySource: (transferId: string, approvedQty: number, note: string, actor: ActorInfo) => { ok: boolean; error?: string };
+  rejectTransferBySource: (transferId: string, note: string, actor: ActorInfo) => void;
+  approveTransferByAdmin: (transferId: string, note: string, actor: ActorInfo) => { ok: boolean; error?: string };
+  rejectTransferByAdmin: (transferId: string, note: string, actor: ActorInfo) => void;
+  dispatchTransfer: (transferId: string, note: string, actor: ActorInfo) => { ok: boolean; error?: string };
+  receiveTransfer: (transferId: string, note: string, actor: ActorInfo) => { ok: boolean; error?: string };
+
+  // Procurement
+  createPurchaseOrder: (
+    params: { hospitalId: string; supplierId: string; medicineId: string; quantity: number; unitPrice: number; expectedDate: string; notes?: string },
+    actor: ActorInfo
+  ) => PurchaseOrder;
+  approvePurchaseOrder: (poId: string, actor: ActorInfo) => void;
+
+  // Hospital governance
+  registerHospitalRequest: (params: {
+    name: string;
+    code: string;
+    city: string;
+    state: string;
+    region: string;
+    bed_capacity: number;
+    icu_beds: number;
+    contact_email: string;
+    contact_phone: string;
+    license_number: string;
+  }) => Hospital;
+  setHospitalStatus: (hospitalId: string, status: 'active' | 'suspended', reason: string, actor: ActorInfo) => void;
+
+  // Notifications
+  sendBroadcastNotification: (
+    params: { title: string; message: string; priority: AppNotification['priority']; targetHospitalId: string | null },
+    actor: ActorInfo
+  ) => void;
+  markNotificationRead: (id: string) => void;
+  acknowledgeNotification: (id: string, actorName: string) => void;
+}
+
+const DataContext = createContext<DataContextValue | undefined>(undefined);
+
+const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const isLive = DATA_MODE === 'supabase' && Boolean(supabase);
+
+  const [loading, setLoading] = useState<boolean>(isLive);
+  const [error, setError] = useState<string | null>(null);
+
+  const [hospitals, setHospitals] = useState<Hospital[]>(isLive ? [] : SEED_HOSPITALS);
+  const [medicines, setMedicines] = useState<Medicine[]>(isLive ? [] : SEED_MEDICINES);
+  const [batches, setBatches] = useState<MedicineBatch[]>(isLive ? [] : SEED_BATCHES);
+  const [movements, setMovements] = useState<StockMovement[]>(isLive ? [] : SEED_MOVEMENTS);
+  const [consumptionRecords, setConsumptionRecords] = useState<ConsumptionRecord[]>(isLive ? [] : SEED_CONSUMPTION);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(isLive ? [] : SEED_SUPPLIERS);
+  const [supplierMedicines, setSupplierMedicines] = useState<SupplierMedicine[]>(isLive ? [] : SEED_SUPPLIER_MEDICINES);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(isLive ? [] : SEED_PURCHASE_ORDERS);
+  const [transfers, setTransfers] = useState<TransferRequest[]>(isLive ? [] : SEED_TRANSFERS);
+  const [notifications, setNotifications] = useState<AppNotification[]>(isLive ? [] : SEED_NOTIFICATIONS);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(isLive ? [] : SEED_AUDIT_LOGS);
+  const [profiles, setProfiles] = useState<Profile[]>(isLive ? [] : SEED_PROFILES);
+
+  const refreshData = useCallback(async () => {
+    if (!isLive || !supabase) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const snap = await fetchAllSupabaseData(supabase);
+      setHospitals(snap.hospitals);
+      setMedicines(snap.medicines);
+      setBatches(snap.batches);
+      setMovements(snap.movements);
+      setConsumptionRecords(snap.consumptionRecords);
+      setSuppliers(snap.suppliers);
+      setSupplierMedicines(snap.supplierMedicines);
+      setPurchaseOrders(snap.purchaseOrders);
+      setTransfers(snap.transfers);
+      setNotifications(snap.notifications);
+      setAuditLogs(snap.auditLogs);
+      setProfiles(snap.profiles);
+    } catch (err) {
+      // Never silently fall back to demo data in live supabase mode
+      setError(err instanceof Error ? err.message : 'Failed to load data from Supabase.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isLive]);
+
+  useEffect(() => {
+    if (isLive) {
+      void refreshData();
+    }
+  }, [isLive, refreshData]);
+
+  useSupabaseRealtime(() => {
+    void refreshData();
+  }, isLive);
+
+  const runLiveTask = (fn: (sb: SupabaseClient) => Promise<void>) => {
+    if (!supabase) return;
+    void fn(supabase)
+      .then(() => refreshData())
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  };
+
+  const appendAudit = (
+    actor: ActorInfo,
+    action: string,
+    entityType: string,
+    entityId: string,
+    previousValue: string,
+    newValue: string,
+    reason: string,
+    hospitalId: string | null = actor.hospitalId
+  ) => {
+    if (isLive && supabase) {
+      void sbInsertAuditLog(supabase, {
+        hospital_id: hospitalId,
+        user_id: actor.id,
+        user_role: actor.role,
+        action,
+        entity_type: entityType,
+        entity_id: entityId,
+        previous_value: previousValue,
+        new_value: newValue,
+        reason,
+      }).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      return;
+    }
+
+    const entry: AuditLog = {
+      id: uid('aud'),
+      hospital_id: hospitalId,
+      user_id: actor.id,
+      user_name: actor.name,
+      user_role: actor.role,
+      action,
+      entity_type: entityType,
+      entity_id: entityId,
+      previous_value: previousValue,
+      new_value: newValue,
+      reason,
+      created_at: new Date().toISOString(),
+    };
+    setAuditLogs((prev) => [entry, ...prev]);
+  };
+
+  const pushNotification = (notif: Omit<AppNotification, 'id' | 'is_read' | 'is_acknowledged' | 'created_at'>) => {
+    if (isLive && supabase) {
+      const sb = supabase;
+      void (async () => {
+        const { data } = await sb
+          .from('notifications')
+          .insert({
+            title: notif.title,
+            message: notif.message,
+            category: notif.category,
+            priority: notif.priority,
+          })
+          .select('id')
+          .single();
+        if (data?.id) {
+          await sb.from('notification_recipients').insert({
+            notification_id: data.id,
+            hospital_id: notif.target_hospital_id,
+          });
+        }
+      })();
+      return;
+    }
+
+    setNotifications((prev) => [
+      {
+        ...notif,
+        id: uid('notif'),
+        is_read: false,
+        is_acknowledged: false,
+        created_at: new Date().toISOString(),
+      },
+      ...prev,
+    ]);
+  };
+
+  // Live deterministic predictions across all active hospitals & medicines
+  const predictions = useMemo(() => {
+    const list: StockoutPrediction[] = [];
+    for (const h of hospitals) {
+      if (h.status !== 'active') continue;
+      for (const m of medicines) {
+        const hBatches = batches.filter((b) => b.hospital_id === h.id && b.medicine_id === m.id);
+        const hCons = consumptionRecords.filter((c) => c.hospital_id === h.id && c.medicine_id === m.id);
+        const hPos = purchaseOrders.filter((po) => po.hospital_id === h.id && po.medicine_id === m.id);
+        if (hBatches.length === 0 && hCons.length === 0) continue;
+        list.push(
+          computeStockoutPrediction({
+            hospital: h,
+            medicine: m,
+            batches: hBatches,
+            consumptionRecords: hCons,
+            purchaseOrders: hPos,
+          })
+        );
+      }
+    }
+    return list;
+  }, [hospitals, medicines, batches, consumptionRecords, purchaseOrders]);
+
+  const expiryRisks = useMemo(
+    () => computeExpiryRisks(batches, hospitals, medicines),
+    [batches, hospitals, medicines]
+  );
+
+  const addMedicine = (med: Omit<Medicine, 'id'>, actor: ActorInfo): Medicine => {
+    const created: Medicine = { ...med, id: uid('med') };
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb.from('medicines').insert({
+          sku: med.sku,
+          generic_name: med.generic_name,
+          brand_name: med.brand_name,
+          strength: med.strength,
+          dosage_form: med.dosage_form,
+          category: med.category,
+          unit: med.unit,
+          storage_condition: med.storage_condition,
+          is_essential_who: med.is_essential_who,
+          clinical_notes: med.clinical_notes ?? null,
+        });
+        if (e) throw new Error(e.message);
+        appendAudit(actor, 'MEDICINE_CREATE', 'medicine', med.sku, 'none', `${med.generic_name} ${med.strength}`, 'Added new medicine to master catalog');
+      });
+      return created;
+    }
+
+    setMedicines((prev) => [created, ...prev]);
+    appendAudit(actor, 'MEDICINE_CREATE', 'medicine', created.id, 'none', `${created.generic_name} ${created.strength}`, 'Added new medicine to master catalog');
+    return created;
+  };
+
+  const editMedicine = (id: string, updates: Partial<Medicine>, actor: ActorInfo) => {
+    const existing = medicines.find((m) => m.id === id);
+    if (!existing) return;
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb.from('medicines').update(updates).eq('id', id);
+        if (e) throw new Error(e.message);
+        appendAudit(actor, 'MEDICINE_UPDATE', 'medicine', id, existing.generic_name, JSON.stringify(updates), 'Updated medicine master details');
+      });
+      return;
+    }
+    setMedicines((prev) => prev.map((m) => (m.id === id ? { ...m, ...updates } : m)));
+    appendAudit(actor, 'MEDICINE_UPDATE', 'medicine', id, existing.generic_name, JSON.stringify(updates), 'Updated medicine master details');
+  };
+
+  const updateMedicineCriticality = (id: string, criticality: ClinicalCriticality, actor: ActorInfo) => {
+    const existing = medicines.find((m) => m.id === id);
+    if (!existing) return;
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb.from('medicine_criticality').upsert({
+          medicine_id: id,
+          hospital_id: actor.hospitalId,
+          criticality_level: criticality,
+          updated_by: actor.id,
+        });
+        if (e) throw new Error(e.message);
+        appendAudit(actor, 'CRITICALITY_UPDATE', 'medicine', id, existing.clinical_criticality, criticality, 'Updated clinical criticality classification');
+      });
+      return;
+    }
+    setMedicines((prev) => prev.map((m) => (m.id === id ? { ...m, clinical_criticality: criticality } : m)));
+    appendAudit(actor, 'CRITICALITY_UPDATE', 'medicine', id, existing.clinical_criticality, criticality, 'Updated clinical criticality classification');
+  };
+
+  const receiveStock: DataContextValue['receiveStock'] = (params, actor) => {
+    const nowIso = new Date().toISOString();
+    const todayIso = nowIso.split('T')[0];
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { data: inserted, error: e } = await sb
+          .from('medicine_batches')
+          .insert({
+            hospital_id: params.hospitalId,
+            medicine_id: params.medicineId,
+            batch_number: params.batchNumber,
+            supplier_id: params.supplierId,
+            quantity_on_hand: params.quantity,
+            unit_cost: params.unitCost,
+            expiry_date: params.expiryDate,
+            received_date: todayIso,
+          })
+          .select('id')
+          .single();
+        if (e || !inserted) throw new Error(e?.message ?? 'Failed to insert batch');
+
+        await sb.from('stock_movements').insert({
+          hospital_id: params.hospitalId,
+          medicine_id: params.medicineId,
+          batch_id: inserted.id,
+          movement_type: 'receipt',
+          quantity_delta: params.quantity,
+          previous_qty: 0,
+          new_qty: params.quantity,
+          reason: params.reason,
+          performed_by: actor.id,
+        });
+        appendAudit(actor, 'STOCK_RECEIVE', 'medicine_batch', params.batchNumber, '0', String(params.quantity), params.reason, params.hospitalId);
+      });
+      return;
+    }
+
+    const newBatch: MedicineBatch = {
+      id: uid('bat'),
+      hospital_id: params.hospitalId,
+      medicine_id: params.medicineId,
+      batch_number: params.batchNumber,
+      supplier_id: params.supplierId,
+      quantity_on_hand: params.quantity,
+      quantity_reserved: 0,
+      quantity_damaged: 0,
+      quantity_quarantined: 0,
+      unit_cost: params.unitCost,
+      expiry_date: params.expiryDate,
+      received_date: todayIso,
+      reorder_point: 120,
+      safety_stock: 70,
+      min_stock_level: 90,
+      max_stock_level: 700,
+      supplier_lead_time_days: 4,
+      last_updated_at: nowIso,
+    };
+    setBatches((prev) => [newBatch, ...prev]);
+    setMovements((prev) => [
+      {
+        id: uid('mov'),
+        hospital_id: params.hospitalId,
+        medicine_id: params.medicineId,
+        batch_id: newBatch.id,
+        movement_type: 'receipt',
+        quantity_delta: params.quantity,
+        previous_qty: 0,
+        new_qty: params.quantity,
+        reason: params.reason,
+        performed_by: actor.id,
+        performed_by_name: actor.name,
+        created_at: nowIso,
+      },
+      ...prev,
+    ]);
+    appendAudit(actor, 'STOCK_RECEIVE', 'medicine_batch', newBatch.id, '0', String(params.quantity), params.reason, params.hospitalId);
+  };
+
+  const recordStockIssue: DataContextValue['recordStockIssue'] = (params, actor) => {
+    const batch = batches.find((b) => b.id === params.batchId);
+    if (!batch) return { ok: false, error: 'Batch not found.' };
+    const available = batch.quantity_on_hand - batch.quantity_reserved - batch.quantity_damaged - batch.quantity_quarantined;
+    if (params.quantity <= 0 || params.quantity > available) {
+      return { ok: false, error: `Insufficient available batch stock (${available} available).` };
+    }
+    const todayIso = new Date().toISOString().split('T')[0];
+    if (batch.expiry_date < todayIso) {
+      return { ok: false, error: 'Cannot issue expired batch. Quarantine and dispose instead.' };
+    }
+    const nowIso = new Date().toISOString();
+    const newQty = batch.quantity_on_hand - params.quantity;
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb
+          .from('medicine_batches')
+          .update({ quantity_on_hand: newQty, last_updated_at: nowIso })
+          .eq('id', batch.id);
+        if (e) throw new Error(e.message);
+
+        await sb.from('stock_movements').insert({
+          hospital_id: batch.hospital_id,
+          medicine_id: batch.medicine_id,
+          batch_id: batch.id,
+          movement_type: params.isConsumption ? 'consumption' : 'issue',
+          quantity_delta: -params.quantity,
+          previous_qty: batch.quantity_on_hand,
+          new_qty: newQty,
+          reason: params.reason,
+          performed_by: actor.id,
+        });
+        if (params.isConsumption) {
+          await sb.from('consumption_records').insert({
+            hospital_id: batch.hospital_id,
+            medicine_id: batch.medicine_id,
+            recorded_date: todayIso,
+            quantity_consumed: params.quantity,
+            department: params.department ?? 'Clinical Ward',
+          });
+        }
+        appendAudit(actor, params.isConsumption ? 'CONSUMPTION_RECORD' : 'STOCK_ISSUE', 'medicine_batch', batch.batch_number || batch.id, String(batch.quantity_on_hand), String(newQty), params.reason, batch.hospital_id);
+      });
+      return { ok: true };
+    }
+
+    setBatches((prev) =>
+      prev.map((b) => (b.id === batch.id ? { ...b, quantity_on_hand: newQty, last_updated_at: nowIso } : b))
+    );
+    setMovements((prev) => [
+      {
+        id: uid('mov'),
+        hospital_id: batch.hospital_id,
+        medicine_id: batch.medicine_id,
+        batch_id: batch.id,
+        movement_type: params.isConsumption ? 'consumption' : 'issue',
+        quantity_delta: -params.quantity,
+        previous_qty: batch.quantity_on_hand,
+        new_qty: newQty,
+        reason: params.reason,
+        performed_by: actor.id,
+        performed_by_name: actor.name,
+        created_at: nowIso,
+      },
+      ...prev,
+    ]);
+    if (params.isConsumption) {
+      setConsumptionRecords((prev) => [
+        ...prev,
+        {
+          id: uid('cons'),
+          hospital_id: batch.hospital_id,
+          medicine_id: batch.medicine_id,
+          date: todayIso,
+          quantity_consumed: params.quantity,
+          department: params.department ?? 'Clinical Ward',
+        },
+      ]);
+    }
+    appendAudit(
+      actor,
+      params.isConsumption ? 'CONSUMPTION_RECORD' : 'STOCK_ISSUE',
+      'medicine_batch',
+      batch.batch_number || batch.id,
+      String(batch.quantity_on_hand),
+      String(newQty),
+      params.reason,
+      batch.hospital_id
+    );
+    return { ok: true };
+  };
+
+  const adjustStock: DataContextValue['adjustStock'] = (params, actor) => {
+    const batch = batches.find((b) => b.id === params.batchId);
+    if (!batch) return { ok: false, error: 'Batch not found.' };
+    const newQty = batch.quantity_on_hand + params.quantityDelta;
+    const newQuarantine = batch.quantity_quarantined + (params.quarantineDelta ?? 0);
+    if (newQty < 0 || newQuarantine < 0 || newQuarantine > newQty) {
+      return { ok: false, error: 'Invalid adjustment: resulting stock cannot be negative.' };
+    }
+    const nowIso = new Date().toISOString();
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb
+          .from('medicine_batches')
+          .update({ quantity_on_hand: newQty, quantity_quarantined: newQuarantine, last_updated_at: nowIso })
+          .eq('id', batch.id);
+        if (e) throw new Error(e.message);
+
+        await sb.from('stock_movements').insert({
+          hospital_id: batch.hospital_id,
+          medicine_id: batch.medicine_id,
+          batch_id: batch.id,
+          movement_type: 'adjustment',
+          quantity_delta: params.quantityDelta,
+          previous_qty: batch.quantity_on_hand,
+          new_qty: newQty,
+          reason: params.reason,
+          performed_by: actor.id,
+        });
+        appendAudit(actor, 'STOCK_ADJUSTMENT', 'medicine_batch', batch.batch_number || batch.id, `on_hand:${batch.quantity_on_hand},quarantined:${batch.quantity_quarantined}`, `on_hand:${newQty},quarantined:${newQuarantine}`, params.reason, batch.hospital_id);
+      });
+      return { ok: true };
+    }
+
+    setBatches((prev) =>
+      prev.map((b) =>
+        b.id === batch.id
+          ? { ...b, quantity_on_hand: newQty, quantity_quarantined: newQuarantine, last_updated_at: nowIso }
+          : b
+      )
+    );
+    setMovements((prev) => [
+      {
+        id: uid('mov'),
+        hospital_id: batch.hospital_id,
+        medicine_id: batch.medicine_id,
+        batch_id: batch.id,
+        movement_type: 'adjustment',
+        quantity_delta: params.quantityDelta,
+        previous_qty: batch.quantity_on_hand,
+        new_qty: newQty,
+        reason: params.reason,
+        performed_by: actor.id,
+        performed_by_name: actor.name,
+        created_at: nowIso,
+      },
+      ...prev,
+    ]);
+    appendAudit(
+      actor,
+      'STOCK_ADJUSTMENT',
+      'medicine_batch',
+      batch.batch_number || batch.id,
+      `on_hand:${batch.quantity_on_hand},quarantined:${batch.quantity_quarantined}`,
+      `on_hand:${newQty},quarantined:${newQuarantine}`,
+      params.reason,
+      batch.hospital_id
+    );
+    return { ok: true };
+  };
+
+  const createTransferRequest: DataContextValue['createTransferRequest'] = (params, actor) => {
+    if (params.requestingHospitalId === params.sourceHospitalId) {
+      return { ok: false, error: 'Requesting and source hospital cannot be the same.' };
+    }
+    if (params.quantity <= 0) {
+      return { ok: false, error: 'Transfer quantity must be positive.' };
+    }
+    const todayIso = new Date().toISOString().split('T')[0];
+    const sourceBatches = batches
+      .filter((b) => b.hospital_id === params.sourceHospitalId && b.medicine_id === params.medicineId && b.expiry_date >= todayIso)
+      .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+
+    const totalAvail = sourceBatches.reduce(
+      (s, b) => s + Math.max(0, b.quantity_on_hand - b.quantity_reserved - b.quantity_damaged - b.quantity_quarantined),
+      0
+    );
+    const safetyFloor = sourceBatches.length > 0 ? Math.max(...sourceBatches.map((b) => b.safety_stock)) : 0;
+    if (totalAvail - params.quantity < safetyFloor) {
+      return {
+        ok: false,
+        error: `Transfer of ${params.quantity} would breach source hospital safety stock (${safetyFloor}). Max transferable: ${Math.max(0, totalAvail - safetyFloor)}.`,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const requiresAdmin = params.priority === 'emergency' || params.quantity >= 100;
+    const requestCode = `TRF-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const newTransfer: TransferRequest = {
+      id: uid('tr'),
+      request_code: requestCode,
+      requesting_hospital_id: params.requestingHospitalId,
+      source_hospital_id: params.sourceHospitalId,
+      medicine_id: params.medicineId,
+      batch_id: sourceBatches[0]?.id,
+      batch_number: sourceBatches[0]?.batch_number,
+      batch_expiry: sourceBatches[0]?.expiry_date,
+      requested_quantity: params.quantity,
+      priority: params.priority,
+      reason: params.reason,
+      status: 'requested',
+      requires_admin_approval: requiresAdmin,
+      requested_by: actor.name,
+      created_at: nowIso,
+      updated_at: nowIso,
+      history: [
+        {
+          status: 'requested',
+          actor_name: actor.name,
+          actor_role: actor.role,
+          timestamp: nowIso,
+          note: params.reason,
+        },
+      ],
+    };
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sbCreateTransferRequest(sb, {
+          request_code: requestCode,
+          requesting_hospital_id: params.requestingHospitalId,
+          source_hospital_id: params.sourceHospitalId,
+          medicine_id: params.medicineId,
+          batch_id: sourceBatches[0]?.id,
+          requested_quantity: params.quantity,
+          priority: params.priority,
+          reason: params.reason,
+          requires_admin_approval: requiresAdmin,
+          requested_by: actor.id,
+        });
+        appendAudit(actor, 'TRANSFER_REQUEST_CREATE', 'transfer_request', requestCode, 'none', `qty:${params.quantity},source:${params.sourceHospitalId}`, params.reason, params.requestingHospitalId);
+      });
+      return { ok: true, transfer: newTransfer };
+    }
+
+    setTransfers((prev) => [newTransfer, ...prev]);
+    const medName = medicines.find((m) => m.id === params.medicineId)?.generic_name ?? 'Medicine';
+    const reqHospName = hospitals.find((h) => h.id === params.requestingHospitalId)?.name ?? 'Hospital';
+
+    pushNotification({
+      title: `New Redistribution Request: ${medName}`,
+      message: `${reqHospName} requested ${params.quantity} units (${newTransfer.request_code}). Review and approve if surplus is available.`,
+      category: 'transfer',
+      priority: params.priority === 'emergency' ? 'critical' : 'high',
+      target_hospital_id: params.sourceHospitalId,
+      target_role: 'all',
+      created_by: actor.name,
+      related_entity_id: newTransfer.id,
+    });
+    appendAudit(
+      actor,
+      'TRANSFER_REQUEST_CREATE',
+      'transfer_request',
+      newTransfer.request_code,
+      'none',
+      `qty:${params.quantity},source:${params.sourceHospitalId}`,
+      params.reason,
+      params.requestingHospitalId
+    );
+    return { ok: true, transfer: newTransfer };
+  };
+
+  const approveTransferBySource: DataContextValue['approveTransferBySource'] = (transferId, approvedQty, note, actor) => {
+    const tr = transfers.find((t) => t.id === transferId);
+    if (!tr) return { ok: false, error: 'Transfer not found.' };
+    if (tr.status !== 'requested') return { ok: false, error: 'Transfer already processed.' };
+
+    const batch = batches.find((b) => b.id === tr.batch_id) ??
+      batches.find((b) => b.hospital_id === tr.source_hospital_id && b.medicine_id === tr.medicine_id);
+    if (!batch) return { ok: false, error: 'Source batch not found.' };
+
+    const avail = batch.quantity_on_hand - batch.quantity_reserved - batch.quantity_damaged - batch.quantity_quarantined;
+    if (approvedQty <= 0 || approvedQty > avail) {
+      return { ok: false, error: `Approved quantity exceeds batch availability (${avail}).` };
+    }
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sbRpcReserveTransfer(sb, transferId, batch.id, approvedQty, note);
+        appendAudit(actor, 'TRANSFER_SOURCE_APPROVE', 'transfer_request', tr.request_code, tr.status, tr.requires_admin_approval ? 'source_approved' : 'reserved', note, tr.source_hospital_id);
+      });
+      return { ok: true };
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextStatus = tr.requires_admin_approval ? 'source_approved' : 'reserved';
+
+    setBatches((prev) =>
+      prev.map((b) =>
+        b.id === batch.id
+          ? { ...b, quantity_reserved: b.quantity_reserved + approvedQty, last_updated_at: nowIso }
+          : b
+      )
+    );
+
+    setTransfers((prev) =>
+      prev.map((t) =>
+        t.id === transferId
+          ? {
+              ...t,
+              status: nextStatus,
+              approved_quantity: approvedQty,
+              batch_id: batch.id,
+              batch_number: batch.batch_number,
+              batch_expiry: batch.expiry_date,
+              updated_at: nowIso,
+              history: [
+                ...t.history,
+                { status: nextStatus, actor_name: actor.name, actor_role: actor.role, timestamp: nowIso, note },
+              ],
+            }
+          : t
+      )
+    );
+
+    pushNotification({
+      title: `Transfer ${tr.request_code} Source Approved`,
+      message: `Source hospital approved ${approvedQty} units. ${tr.requires_admin_approval ? 'Awaiting Central Network Administrator clearance.' : 'Stock reserved for dispatch.'}`,
+      category: 'transfer',
+      priority: 'high',
+      target_hospital_id: tr.requires_admin_approval ? null : tr.requesting_hospital_id,
+      target_role: tr.requires_admin_approval ? 'central_admin' : 'all',
+      created_by: actor.name,
+      related_entity_id: tr.id,
+    });
+    appendAudit(actor, 'TRANSFER_SOURCE_APPROVE', 'transfer_request', tr.request_code, tr.status, nextStatus, note, tr.source_hospital_id);
+    return { ok: true };
+  };
+
+  const rejectTransferBySource = (transferId: string, note: string, actor: ActorInfo) => {
+    const tr = transfers.find((t) => t.id === transferId);
+    if (!tr || tr.status !== 'requested') return;
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sbRpcSourceRejectTransfer(sb, transferId, note);
+        appendAudit(actor, 'TRANSFER_SOURCE_REJECT', 'transfer_request', tr.request_code, tr.status, 'source_rejected', note, tr.source_hospital_id);
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    setTransfers((prev) =>
+      prev.map((t) =>
+        t.id === transferId
+          ? {
+              ...t,
+              status: 'source_rejected',
+              updated_at: nowIso,
+              history: [...t.history, { status: 'source_rejected', actor_name: actor.name, actor_role: actor.role, timestamp: nowIso, note }],
+            }
+          : t
+      )
+    );
+    pushNotification({
+      title: `Transfer ${tr.request_code} Declined`,
+      message: `Source hospital declined transfer: ${note}`,
+      category: 'transfer',
+      priority: 'high',
+      target_hospital_id: tr.requesting_hospital_id,
+      created_by: actor.name,
+    });
+    appendAudit(actor, 'TRANSFER_SOURCE_REJECT', 'transfer_request', tr.request_code, tr.status, 'source_rejected', note, tr.source_hospital_id);
+  };
+
+  const approveTransferByAdmin: DataContextValue['approveTransferByAdmin'] = (transferId, note, actor) => {
+    const tr = transfers.find((t) => t.id === transferId);
+    if (!tr) return { ok: false, error: 'Transfer not found.' };
+    if (tr.status !== 'source_approved') return { ok: false, error: 'Transfer must be source-approved first.' };
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sbRpcAdminApproveTransfer(sb, transferId, note);
+        appendAudit(actor, 'TRANSFER_ADMIN_APPROVE', 'transfer_request', tr.request_code, tr.status, 'reserved', note, null);
+      });
+      return { ok: true };
+    }
+
+    const nowIso = new Date().toISOString();
+    setTransfers((prev) =>
+      prev.map((t) =>
+        t.id === transferId
+          ? {
+              ...t,
+              status: 'reserved',
+              updated_at: nowIso,
+              history: [
+                ...t.history,
+                { status: 'admin_approved', actor_name: actor.name, actor_role: actor.role, timestamp: nowIso, note },
+                { status: 'reserved', actor_name: 'MediNexus System', actor_role: 'central_admin', timestamp: nowIso, note: 'Stock reservation confirmed for dispatch.' },
+              ],
+            }
+          : t
+      )
+    );
+    pushNotification({
+      title: `Transfer ${tr.request_code} Cleared by Central Admin`,
+      message: `Central Network Administrator approved ${tr.approved_quantity} units. Source hospital may now dispatch.`,
+      category: 'transfer',
+      priority: 'high',
+      target_hospital_id: tr.source_hospital_id,
+      created_by: actor.name,
+    });
+    appendAudit(actor, 'TRANSFER_ADMIN_APPROVE', 'transfer_request', tr.request_code, tr.status, 'reserved', note, null);
+    return { ok: true };
+  };
+
+  const rejectTransferByAdmin = (transferId: string, note: string, actor: ActorInfo) => {
+    const tr = transfers.find((t) => t.id === transferId);
+    if (!tr || tr.status !== 'source_approved') return;
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sbRpcAdminRejectTransfer(sb, transferId, note);
+        appendAudit(actor, 'TRANSFER_ADMIN_REJECT', 'transfer_request', tr.request_code, tr.status, 'admin_rejected', note, null);
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    if (tr.batch_id && tr.approved_quantity) {
+      setBatches((prev) =>
+        prev.map((b) =>
+          b.id === tr.batch_id
+            ? { ...b, quantity_reserved: Math.max(0, b.quantity_reserved - tr.approved_quantity!), last_updated_at: nowIso }
+            : b
+        )
+      );
+    }
+    setTransfers((prev) =>
+      prev.map((t) =>
+        t.id === transferId
+          ? {
+              ...t,
+              status: 'admin_rejected',
+              updated_at: nowIso,
+              history: [...t.history, { status: 'admin_rejected', actor_name: actor.name, actor_role: actor.role, timestamp: nowIso, note }],
+            }
+          : t
+      )
+    );
+    appendAudit(actor, 'TRANSFER_ADMIN_REJECT', 'transfer_request', tr.request_code, tr.status, 'admin_rejected', note, null);
+  };
+
+  const dispatchTransfer: DataContextValue['dispatchTransfer'] = (transferId, note, actor) => {
+    const tr = transfers.find((t) => t.id === transferId);
+    if (!tr) return { ok: false, error: 'Transfer not found.' };
+    if (!['reserved', 'admin_approved'].includes(tr.status)) {
+      return { ok: false, error: 'Transfer is not ready for dispatch.' };
+    }
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sbRpcDispatchTransfer(sb, transferId, note);
+        appendAudit(actor, 'TRANSFER_DISPATCH', 'transfer_request', tr.request_code, tr.status, 'dispatched', note, tr.source_hospital_id);
+      });
+      return { ok: true };
+    }
+
+    const qty = tr.approved_quantity ?? tr.requested_quantity;
+    const nowIso = new Date().toISOString();
+
+    if (tr.batch_id) {
+      const srcBatch = batches.find((b) => b.id === tr.batch_id);
+      if (srcBatch) {
+        const nextOnHand = Math.max(0, srcBatch.quantity_on_hand - qty);
+        const nextRes = Math.max(0, srcBatch.quantity_reserved - qty);
+        setBatches((prev) =>
+          prev.map((b) =>
+            b.id === srcBatch.id ? { ...b, quantity_on_hand: nextOnHand, quantity_reserved: nextRes, last_updated_at: nowIso } : b
+          )
+        );
+        setMovements((prev) => [
+          {
+            id: uid('mov'),
+            hospital_id: tr.source_hospital_id,
+            medicine_id: tr.medicine_id,
+            batch_id: srcBatch.id,
+            movement_type: 'transfer_out',
+            quantity_delta: -qty,
+            previous_qty: srcBatch.quantity_on_hand,
+            new_qty: nextOnHand,
+            reason: `Dispatched for ${tr.request_code}`,
+            reference_id: tr.id,
+            performed_by: actor.id,
+            performed_by_name: actor.name,
+            created_at: nowIso,
+          },
+          ...prev,
+        ]);
+      }
+    }
+
+    setTransfers((prev) =>
+      prev.map((t) =>
+        t.id === transferId
+          ? {
+              ...t,
+              status: 'dispatched',
+              updated_at: nowIso,
+              history: [...t.history, { status: 'dispatched', actor_name: actor.name, actor_role: actor.role, timestamp: nowIso, note }],
+            }
+          : t
+      )
+    );
+    pushNotification({
+      title: `Transfer ${tr.request_code} Dispatched`,
+      message: `${qty} units dispatched from source hospital. Confirm receipt upon arrival.`,
+      category: 'transfer',
+      priority: 'medium',
+      target_hospital_id: tr.requesting_hospital_id,
+      created_by: actor.name,
+    });
+    appendAudit(actor, 'TRANSFER_DISPATCH', 'transfer_request', tr.request_code, tr.status, 'dispatched', note, tr.source_hospital_id);
+    return { ok: true };
+  };
+
+  const receiveTransfer: DataContextValue['receiveTransfer'] = (transferId, note, actor) => {
+    const tr = transfers.find((t) => t.id === transferId);
+    if (!tr) return { ok: false, error: 'Transfer not found.' };
+    if (tr.status !== 'dispatched') return { ok: false, error: 'Transfer must be dispatched before receipt.' };
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sbRpcReceiveTransfer(sb, transferId, note);
+        appendAudit(actor, 'TRANSFER_RECEIVE', 'transfer_request', tr.request_code, 'dispatched', 'received', note, tr.requesting_hospital_id);
+      });
+      return { ok: true };
+    }
+
+    const qty = tr.approved_quantity ?? tr.requested_quantity;
+    const nowIso = new Date().toISOString();
+    const todayIso = nowIso.split('T')[0];
+
+    const newDestBatch: MedicineBatch = {
+      id: uid('bat'),
+      hospital_id: tr.requesting_hospital_id,
+      medicine_id: tr.medicine_id,
+      batch_number: tr.batch_number ?? `TRF-${tr.request_code.slice(-4)}`,
+      supplier_id: 'sup-1',
+      quantity_on_hand: qty,
+      quantity_reserved: 0,
+      quantity_damaged: 0,
+      quantity_quarantined: 0,
+      unit_cost: 640,
+      expiry_date: tr.batch_expiry ?? todayIso,
+      received_date: todayIso,
+      reorder_point: 180,
+      safety_stock: 110,
+      min_stock_level: 140,
+      max_stock_level: 800,
+      supplier_lead_time_days: 4,
+      last_updated_at: nowIso,
+    };
+
+    setBatches((prev) => [newDestBatch, ...prev]);
+    setMovements((prev) => [
+      {
+        id: uid('mov'),
+        hospital_id: tr.requesting_hospital_id,
+        medicine_id: tr.medicine_id,
+        batch_id: newDestBatch.id,
+        movement_type: 'transfer_in',
+        quantity_delta: qty,
+        previous_qty: 0,
+        new_qty: qty,
+        reason: `Received via ${tr.request_code}`,
+        reference_id: tr.id,
+        performed_by: actor.id,
+        performed_by_name: actor.name,
+        created_at: nowIso,
+      },
+      ...prev,
+    ]);
+
+    setTransfers((prev) =>
+      prev.map((t) =>
+        t.id === transferId
+          ? {
+              ...t,
+              status: 'received',
+              updated_at: nowIso,
+              history: [...t.history, { status: 'received', actor_name: actor.name, actor_role: actor.role, timestamp: nowIso, note }],
+            }
+          : t
+      )
+    );
+
+    pushNotification({
+      title: `Transfer ${tr.request_code} Completed`,
+      message: `${qty} units received and reconciled into destination hospital inventory.`,
+      category: 'transfer',
+      priority: 'low',
+      target_hospital_id: tr.source_hospital_id,
+      created_by: actor.name,
+    });
+    appendAudit(actor, 'TRANSFER_RECEIVE', 'transfer_request', tr.request_code, 'dispatched', 'received', note, tr.requesting_hospital_id);
+    return { ok: true };
+  };
+
+  const createPurchaseOrder: DataContextValue['createPurchaseOrder'] = (params, actor) => {
+    const poNumber = `PO-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const po: PurchaseOrder = {
+      id: uid('po'),
+      po_number: poNumber,
+      hospital_id: params.hospitalId,
+      supplier_id: params.supplierId,
+      medicine_id: params.medicineId,
+      quantity: params.quantity,
+      unit_price: params.unitPrice,
+      total_amount: params.quantity * params.unitPrice,
+      status: 'pending_approval',
+      expected_delivery_date: params.expectedDate,
+      created_by: actor.name,
+      created_at: new Date().toISOString(),
+      notes: params.notes,
+    };
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { data: inserted, error: e } = await sb
+          .from('purchase_orders')
+          .insert({
+            po_number: poNumber,
+            hospital_id: params.hospitalId,
+            supplier_id: params.supplierId,
+            status: 'pending_approval',
+            expected_delivery_date: params.expectedDate,
+            created_by: actor.id,
+            notes: params.notes ?? null,
+          })
+          .select('id')
+          .single();
+        if (e || !inserted) throw new Error(e?.message ?? 'Failed to create purchase order');
+        await sb.from('purchase_order_items').insert({
+          purchase_order_id: inserted.id,
+          medicine_id: params.medicineId,
+          quantity: params.quantity,
+          unit_price: params.unitPrice,
+        });
+        appendAudit(actor, 'PO_CREATE', 'purchase_order', poNumber, 'none', `qty:${params.quantity},amt:${po.total_amount}`, 'Created purchase order pending approval', params.hospitalId);
+      });
+      return po;
+    }
+
+    setPurchaseOrders((prev) => [po, ...prev]);
+    appendAudit(actor, 'PO_CREATE', 'purchase_order', po.po_number, 'none', `qty:${po.quantity},amt:${po.total_amount}`, 'Created purchase order pending approval', params.hospitalId);
+    return po;
+  };
+
+  const approvePurchaseOrder = (poId: string, actor: ActorInfo) => {
+    const po = purchaseOrders.find((p) => p.id === poId);
+    if (!po) return;
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb
+          .from('purchase_orders')
+          .update({ status: 'ordered', approved_by: actor.id })
+          .eq('id', poId);
+        if (e) throw new Error(e.message);
+        appendAudit(actor, 'PO_APPROVE', 'purchase_order', po.po_number, po.status, 'ordered', 'Approved purchase order for supplier dispatch', po.hospital_id);
+      });
+      return;
+    }
+    setPurchaseOrders((prev) =>
+      prev.map((p) => (p.id === poId ? { ...p, status: 'ordered', approved_by: actor.name } : p))
+    );
+    appendAudit(actor, 'PO_APPROVE', 'purchase_order', po.po_number, po.status, 'ordered', 'Approved purchase order for supplier dispatch', po.hospital_id);
+  };
+
+  const registerHospitalRequest: DataContextValue['registerHospitalRequest'] = (params) => {
+    const hosp: Hospital = {
+      id: uid('hosp'),
+      ...params,
+      status: 'pending',
+      participating_since: new Date().toISOString().split('T')[0],
+      last_sync_at: new Date().toISOString(),
+      notes: 'Submitted via public hospital onboarding request.',
+    };
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb.from('hospitals').insert({
+          ...params,
+          status: 'pending',
+          notes: hosp.notes,
+        });
+        if (e) throw new Error(e.message);
+      });
+      return hosp;
+    }
+
+    setHospitals((prev) => [hosp, ...prev]);
+    pushNotification({
+      title: `New Hospital Registration: ${hosp.name}`,
+      message: `${hosp.name} (${hosp.city}) requested network onboarding. License: ${hosp.license_number}.`,
+      category: 'system',
+      priority: 'medium',
+      target_hospital_id: null,
+      target_role: 'central_admin',
+      created_by: 'Onboarding Portal',
+    });
+    return hosp;
+  };
+
+  const setHospitalStatus: DataContextValue['setHospitalStatus'] = (hospitalId, status, reason, actor) => {
+    const h = hospitals.find((x) => x.id === hospitalId);
+    if (!h) return;
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb.from('hospitals').update({ status }).eq('id', hospitalId);
+        if (e) throw new Error(e.message);
+        appendAudit(actor, status === 'active' ? 'HOSPITAL_ACTIVATE' : 'HOSPITAL_SUSPEND', 'hospital', h.code, h.status, status, reason, hospitalId);
+      });
+      return;
+    }
+    setHospitals((prev) => prev.map((x) => (x.id === hospitalId ? { ...x, status } : x)));
+    appendAudit(actor, status === 'active' ? 'HOSPITAL_ACTIVATE' : 'HOSPITAL_SUSPEND', 'hospital', h.code, h.status, status, reason, hospitalId);
+  };
+
+  const sendBroadcastNotification: DataContextValue['sendBroadcastNotification'] = (params, actor) => {
+    pushNotification({
+      title: params.title,
+      message: params.message,
+      category: 'broadcast',
+      priority: params.priority,
+      target_hospital_id: params.targetHospitalId,
+      target_role: 'all',
+      created_by: actor.name,
+    });
+    appendAudit(actor, 'NOTIFICATION_BROADCAST', 'notification', params.targetHospitalId ?? 'NETWORK_ALL', 'none', params.title, 'Manual administrator broadcast', params.targetHospitalId);
+  };
+
+  const markNotificationRead = (id: string) => {
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sb.from('notification_recipients').update({ is_read: true }).eq('notification_id', id);
+      });
+      return;
+    }
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+  };
+
+  const acknowledgeNotification = (id: string, actorName: string) => {
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        await sb
+          .from('notification_recipients')
+          .update({ is_read: true, is_acknowledged: true, acknowledged_at: new Date().toISOString() })
+          .eq('notification_id', id);
+      });
+      return;
+    }
+    setNotifications((prev) =>
+      prev.map((n) =>
+        n.id === id ? { ...n, is_read: true, is_acknowledged: true, acknowledged_by: actorName, acknowledged_at: new Date().toISOString() } : n
+      )
+    );
+  };
+
+  return (
+    <DataContext.Provider
+      value={{
+        loading,
+        error,
+        refreshData,
+        hospitals,
+        medicines,
+        batches,
+        movements,
+        consumptionRecords,
+        suppliers,
+        supplierMedicines,
+        purchaseOrders,
+        transfers,
+        notifications,
+        auditLogs,
+        profiles,
+        predictions,
+        expiryRisks,
+        addMedicine,
+        editMedicine,
+        updateMedicineCriticality,
+        receiveStock,
+        recordStockIssue,
+        adjustStock,
+        createTransferRequest,
+        approveTransferBySource,
+        rejectTransferBySource,
+        approveTransferByAdmin,
+        rejectTransferByAdmin,
+        dispatchTransfer,
+        receiveTransfer,
+        createPurchaseOrder,
+        approvePurchaseOrder,
+        registerHospitalRequest,
+        setHospitalStatus,
+        sendBroadcastNotification,
+        markNotificationRead,
+        acknowledgeNotification,
+      }}
+    >
+      {isLive && error && (
+        <div className="bg-[#FDECEC] border-b border-[#D84F54]/40 px-4 py-2 text-xs text-[#D84F54] font-semibold flex items-center justify-between">
+          <span>Live Supabase Error: {error}</span>
+          <button onClick={() => void refreshData()} className="underline">
+            Retry Connection
+          </button>
+        </div>
+      )}
+      {isLive && loading && hospitals.length === 0 ? (
+        <div className="min-h-screen flex items-center justify-center bg-[#F4F6F9] text-sm font-medium text-[#142C49]">
+          Loading MediNexus AI live network data from Supabase...
+        </div>
+      ) : (
+        children
+      )}
+    </DataContext.Provider>
+  );
+};
+
+export function useData(): DataContextValue {
+  const ctx = useContext(DataContext);
+  if (!ctx) throw new Error('useData must be used inside DataProvider');
+  return ctx;
+}
