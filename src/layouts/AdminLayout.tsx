@@ -29,6 +29,7 @@ import { useData } from '@/contexts/DataContext';
 
 const ADMIN_NAV = [
   { to: '/admin/overview', label: 'Network Overview', icon: LayoutDashboard },
+  { to: '/admin/network-rescue', label: 'AI Network Rescue Centre', icon: Bot },
   { to: '/admin/hospitals', label: 'Hospital Management', icon: Building2 },
   { to: '/admin/inventory', label: 'Global Medicine Inventory', icon: Globe },
   { to: '/admin/stockout', label: 'Stockout Intelligence', icon: ShieldAlert },

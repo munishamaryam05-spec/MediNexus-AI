@@ -280,9 +280,35 @@ export const StockoutIntelligencePage: React.FC<{ isAdminScope?: boolean }> = ({
                 </p>
               </div>
 
-              <div className="space-y-1">
-                <div className="text-xs font-bold text-[#142C49]">Explanation &amp; Recommended Action</div>
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[#142C49]">Why is this medicine at risk?</div>
                 <p className="text-xs text-slate-600 leading-relaxed">{selectedPrediction.explanation}</p>
+                <div className="space-y-1 text-[11px] bg-slate-50 p-2.5 rounded border border-slate-200">
+                  <div className="font-semibold text-[#142C49]">Verified Contributing Factors:</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                    {selectedPrediction.available_stock === 0 && (
+                      <li>Zero usable stock remaining after reserved/quarantined units.</li>
+                    )}
+                    {selectedPrediction.available_stock > 0 && selectedPrediction.available_stock <= selectedPrediction.safety_stock && (
+                      <li>Safety stock violation: available ({selectedPrediction.available_stock}) ≤ safety threshold ({selectedPrediction.safety_stock}).</li>
+                    )}
+                    {selectedPrediction.has_unusual_consumption && (
+                      <li>Consumption increase: 7d avg ({selectedPrediction.recent_7d_avg}/d) exceeds 30d baseline ({selectedPrediction.historical_30d_avg}/d).</li>
+                    )}
+                    {selectedPrediction.has_delayed_replenishment && (
+                      <li>Incoming supply delay: active purchase order is marked delayed.</li>
+                    )}
+                    {selectedPrediction.days_of_stock_remaining !== null && selectedPrediction.days_of_stock_remaining <= selectedPrediction.supplier_lead_time_days && (
+                      <li>Supplier lead time ({selectedPrediction.supplier_lead_time_days}d) exceeds remaining stock ({selectedPrediction.days_of_stock_remaining}d).</li>
+                    )}
+                    {selectedPrediction.seasonal_factor > 1 && (
+                      <li>Seasonal demand multiplier applied (×{selectedPrediction.seasonal_factor}).</li>
+                    )}
+                    <li>
+                      Confidence: {selectedPrediction.insufficient_data ? 'Low (<3 days history)' : 'High (7d/30d verified consumption)'}.
+                    </li>
+                  </ul>
+                </div>
                 <p className="text-xs font-semibold text-[#087F75] pt-1">{selectedPrediction.recommended_action}</p>
               </div>
 

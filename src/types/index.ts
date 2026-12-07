@@ -89,6 +89,12 @@ export interface MedicineBatch {
   supplier_lead_time_days: number;
   last_updated_at: string;
   data_quality_flags?: string[];
+  gtin?: string;
+  serial_number?: string;
+  mfg_date?: string;
+  manufacturer?: string;
+  recall_status?: 'none' | 'under_investigation' | 'recalled' | 'resolved';
+  recall_reason?: string;
 }
 
 export interface StockMovement {

@@ -54,9 +54,14 @@ export function findNetworkMedicineSources(
       referenceDate,
     });
 
-    // Only valid, non-expired, non-quarantined batches can be transferred
+    // Only valid, non-expired, non-quarantined, non-recalled batches can be transferred
     const validBatches = hospBatches
-      .filter((b) => b.expiry_date >= todayIso)
+      .filter(
+        (b) =>
+          b.expiry_date >= todayIso &&
+          b.recall_status !== 'recalled' &&
+          b.recall_status !== 'under_investigation'
+      )
       .map((b) => ({
         batch_id: b.id,
         batch_number: b.batch_number,

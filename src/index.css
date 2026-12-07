@@ -2,15 +2,41 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+[data-theme='light'] {
+  --app-background: #F4F6F9;
+  --sidebar-background: #142C49;
+  --card-background: #FFFFFF;
+  --secondary-background: #F8FAFC;
+  --primary-text: #142C49;
+  --secondary-text: #64748B;
+  --border-color: #E2E8F0;
+  --input-background: #FFFFFF;
+  --accent-color: #087F75;
+}
+
+[data-theme='dark'],
+.medinexus-dark {
+  --app-background: #101923;
+  --sidebar-background: #142C49;
+  --card-background: #1C2938;
+  --secondary-background: #243445;
+  --primary-text: #F1F5F9;
+  --secondary-text: #A7B4C3;
+  --border-color: #344456;
+  --input-background: #101923;
+  --accent-color: #26A69A;
+}
+
 @layer base {
   html {
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    color: #142C49;
-    background-color: #F4F6F9;
+    color: var(--primary-text);
+    background-color: var(--app-background);
   }
 
   * {
-    border-color: #E2E8F0;
+    border-color: var(--border-color);
   }
 }
 
@@ -31,52 +57,208 @@
   }
 }
 
-/* Scoped Hospital Workspace Dark Theme */
-.medinexus-dark {
-  background-color: #0B1522 !important;
-  color: #E2E8F0 !important;
+/* Scoped Hospital Workspace Dark Theme using Semantic CSS Variables */
+[data-theme='dark'],
+[data-theme='dark'] body,
+.medinexus-dark,
+html.medinexus-dark,
+html.medinexus-dark body {
+  background-color: var(--app-background) !important;
+  color: var(--primary-text) !important;
 }
+
+[data-theme='dark'] header,
 .medinexus-dark header {
-  background-color: #112238 !important;
-  border-color: #1E3A5F !important;
-  color: #F1F5F9 !important;
+  background-color: var(--card-background) !important;
+  border-color: var(--border-color) !important;
+  color: var(--primary-text) !important;
 }
+
+/* Cards & Primary Surfaces */
+[data-theme='dark'] .bg-white,
 .medinexus-dark .bg-white {
-  background-color: #13263E !important;
-  color: #E2E8F0 !important;
+  background-color: var(--card-background) !important;
+  color: var(--primary-text) !important;
 }
+
+/* Secondary Surfaces */
+[data-theme='dark'] .bg-slate-50,
+[data-theme='dark'] .bg-slate-50\/70,
+[data-theme='dark'] .bg-slate-100,
+[data-theme='dark'] .bg-\[\#F4F6F9\],
+[data-theme='dark'] .hover\:bg-slate-50:hover,
+[data-theme='dark'] .hover\:bg-slate-50\/70:hover,
+[data-theme='dark'] .hover\:bg-slate-100:hover,
 .medinexus-dark .bg-slate-50,
+.medinexus-dark .bg-slate-50\/70,
 .medinexus-dark .bg-slate-100,
-.medinexus-dark .bg-\[\#F4F6F9\] {
-  background-color: #0F1E32 !important;
-  color: #CBD5E1 !important;
+.medinexus-dark .bg-\[\#F4F6F9\],
+.medinexus-dark .hover\:bg-slate-50:hover,
+.medinexus-dark .hover\:bg-slate-50\/70:hover,
+.medinexus-dark .hover\:bg-slate-100:hover {
+  background-color: var(--secondary-background) !important;
+  color: var(--primary-text) !important;
 }
+
+/* Mint / Teal Tinted Surfaces */
+[data-theme='dark'] .bg-\[\#EAF4F2\],
+[data-theme='dark'] .bg-\[\#EAF4F2\]\/60,
+[data-theme='dark'] .bg-\[\#EAF4F2\]\/70,
+[data-theme='dark'] .bg-teal-50,
+.medinexus-dark .bg-\[\#EAF4F2\],
+.medinexus-dark .bg-\[\#EAF4F2\]\/60,
+.medinexus-dark .bg-\[\#EAF4F2\]\/70,
+.medinexus-dark .bg-teal-50 {
+  background-color: #163336 !important;
+  color: #5EEAD4 !important;
+}
+
+/* Warning / Amber Tinted Surfaces */
+[data-theme='dark'] .bg-\[\#FEF3EB\],
+[data-theme='dark'] .bg-\[\#FEF3EB\]\/50,
+[data-theme='dark'] .bg-\[\#FEF3EB\]\/70,
+[data-theme='dark'] .bg-amber-50,
+[data-theme='dark'] .bg-amber-50\/40,
+[data-theme='dark'] .bg-amber-50\/70,
+.medinexus-dark .bg-\[\#FEF3EB\],
+.medinexus-dark .bg-\[\#FEF3EB\]\/50,
+.medinexus-dark .bg-\[\#FEF3EB\]\/70,
+.medinexus-dark .bg-amber-50,
+.medinexus-dark .bg-amber-50\/40,
+.medinexus-dark .bg-amber-50\/70 {
+  background-color: #2E2314 !important;
+  color: #FBBF24 !important;
+}
+
+/* Critical / Red Tinted Surfaces */
+[data-theme='dark'] .bg-\[\#FDECEC\],
+[data-theme='dark'] .bg-\[\#FDECEC\]\/30,
+[data-theme='dark'] .bg-\[\#FDECEC\]\/60,
+.medinexus-dark .bg-\[\#FDECEC\],
+.medinexus-dark .bg-\[\#FDECEC\]\/30,
+.medinexus-dark .bg-\[\#FDECEC\]\/60 {
+  background-color: #33191D !important;
+  color: #FCA5A5 !important;
+}
+
+/* Info / Blue / Indigo Tinted Badges */
+[data-theme='dark'] .bg-blue-50,
+[data-theme='dark'] .bg-indigo-50,
+.medinexus-dark .bg-blue-50,
+.medinexus-dark .bg-indigo-50 {
+  background-color: #1B2D45 !important;
+  color: #93C5FD !important;
+}
+
+/* Typography Contrast */
+[data-theme='dark'] .text-\[\#142C49\],
+[data-theme='dark'] .text-slate-700,
+[data-theme='dark'] .text-slate-600,
 .medinexus-dark .text-\[\#142C49\],
 .medinexus-dark .text-slate-700,
 .medinexus-dark .text-slate-600 {
-  color: #E2E8F0 !important;
+  color: var(--primary-text) !important;
 }
+
+[data-theme='dark'] .text-slate-500,
+[data-theme='dark'] .text-slate-400,
 .medinexus-dark .text-slate-500,
 .medinexus-dark .text-slate-400 {
-  color: #94A3B8 !important;
+  color: var(--secondary-text) !important;
 }
+
+[data-theme='dark'] .text-\[\#087F75\],
+.medinexus-dark .text-\[\#087F75\] {
+  color: var(--accent-color) !important;
+}
+
+[data-theme='dark'] .text-\[\#D97736\],
+[data-theme='dark'] .text-amber-700,
+[data-theme='dark'] .text-amber-800,
+.medinexus-dark .text-\[\#D97736\],
+.medinexus-dark .text-amber-700,
+.medinexus-dark .text-amber-800 {
+  color: #FBBF24 !important;
+}
+
+[data-theme='dark'] .text-\[\#D84F54\],
+.medinexus-dark .text-\[\#D84F54\] {
+  color: #F87171 !important;
+}
+
+/* Borders & Dividers */
+[data-theme='dark'] *,
+[data-theme='dark'] .border-slate-200,
+[data-theme='dark'] .border-slate-300,
+[data-theme='dark'] .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+.medinexus-dark *,
 .medinexus-dark .border-slate-200,
-.medinexus-dark .border-slate-300 {
-  border-color: #243E5C !important;
+.medinexus-dark .border-slate-300,
+.medinexus-dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--border-color) !important;
 }
+
+/* Form Controls */
+[data-theme='dark'] input,
+[data-theme='dark'] select,
+[data-theme='dark'] textarea,
 .medinexus-dark input,
 .medinexus-dark select,
 .medinexus-dark textarea {
-  background-color: #0B1522 !important;
-  color: #F1F5F9 !important;
-  border-color: #2C4A6E !important;
+  background-color: var(--input-background) !important;
+  color: var(--primary-text) !important;
+  border-color: var(--border-color) !important;
 }
+
+[data-theme='dark'] input::placeholder,
+[data-theme='dark'] textarea::placeholder,
+.medinexus-dark input::placeholder,
+.medinexus-dark textarea::placeholder {
+  color: var(--secondary-text) !important;
+}
+
+[data-theme='dark'] input:disabled,
+[data-theme='dark'] select:disabled,
+[data-theme='dark'] textarea:disabled,
 .medinexus-dark input:disabled,
 .medinexus-dark select:disabled,
 .medinexus-dark textarea:disabled {
-  background-color: #102033 !important;
-  color: #94A3B8 !important;
+  background-color: var(--secondary-background) !important;
+  color: var(--secondary-text) !important;
 }
-.medinexus-dark .medinexus-compact main {
+
+/* Recharts Dark Mode Readability */
+[data-theme='dark'] .recharts-cartesian-grid line,
+.medinexus-dark .recharts-cartesian-grid line {
+  stroke: var(--border-color) !important;
+}
+[data-theme='dark'] .recharts-cartesian-axis-tick-value,
+.medinexus-dark .recharts-cartesian-axis-tick-value {
+  fill: var(--secondary-text) !important;
+}
+[data-theme='dark'] .recharts-default-tooltip,
+.medinexus-dark .recharts-default-tooltip {
+  background-color: var(--card-background) !important;
+  border-color: var(--border-color) !important;
+  color: var(--primary-text) !important;
+}
+[data-theme='dark'] .recharts-tooltip-item,
+.medinexus-dark .recharts-tooltip-item {
+  color: var(--primary-text) !important;
+}
+
+/* Interface Density */
+.medinexus-compact main {
   padding: 0.75rem 1rem !important;
+}
+
+/* Subtle SVG network flow animation for Landing Page */
+@keyframes nexusFlow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+.animate-nexus-flow {
+  stroke-dasharray: 6 6;
+  animation: nexusFlow 1.6s linear infinite;
 }

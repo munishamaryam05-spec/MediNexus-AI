@@ -99,6 +99,12 @@ interface DataContextValue {
     params: { batchId: string; quantityDelta: number; quarantineDelta?: number; reason: string },
     actor: ActorInfo
   ) => { ok: boolean; error?: string };
+  setBatchRecallStatus: (
+    batchId: string,
+    recallStatus: 'none' | 'under_investigation' | 'recalled' | 'resolved',
+    reason: string,
+    actor: ActorInfo
+  ) => void;
 
   // Redistribution workflow
   createTransferRequest: (
@@ -562,6 +568,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true };
   };
 
+
+
   const adjustStock: DataContextValue['adjustStock'] = (params, actor) => {
     const batch = batches.find((b) => b.id === params.batchId);
     if (!batch) return { ok: false, error: 'Batch not found.' };
@@ -632,6 +640,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
     return { ok: true };
   };
+
+
 
   const createTransferRequest: DataContextValue['createTransferRequest'] = (params, actor) => {
     if (params.requestingHospitalId === params.sourceHospitalId) {
@@ -802,6 +812,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true };
   };
 
+
+
   const rejectTransferBySource = (transferId: string, note: string, actor: ActorInfo) => {
     const tr = transfers.find((t) => t.id === transferId);
     if (!tr || tr.status !== 'requested') return;
@@ -879,6 +891,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     appendAudit(actor, 'TRANSFER_ADMIN_APPROVE', 'transfer_request', tr.request_code, tr.status, 'reserved', note, null);
     return { ok: true };
   };
+
+
 
   const rejectTransferByAdmin = (transferId: string, note: string, actor: ActorInfo) => {
     const tr = transfers.find((t) => t.id === transferId);
@@ -990,6 +1004,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true };
   };
 
+
+
   const receiveTransfer: DataContextValue['receiveTransfer'] = (transferId, note, actor) => {
     const tr = transfers.find((t) => t.id === transferId);
     if (!tr) return { ok: false, error: 'Transfer not found.' };
@@ -1072,6 +1088,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     appendAudit(actor, 'TRANSFER_RECEIVE', 'transfer_request', tr.request_code, 'dispatched', 'received', note, tr.requesting_hospital_id);
     return { ok: true };
   };
+
+
 
   const createPurchaseOrder: DataContextValue['createPurchaseOrder'] = (params, actor) => {
     const poNumber = `PO-2026-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -1216,6 +1234,61 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true };
   };
 
+  const setBatchRecallStatus: DataContextValue['setBatchRecallStatus'] = (
+    batchId,
+    recallStatus,
+    reason,
+    actor
+  ) => {
+    const batch = batches.find((b) => b.id === batchId);
+    if (!batch) return;
+    const nowIso = new Date().toISOString();
+    const shouldQuarantine = recallStatus === 'recalled';
+    const nextQuarantined = shouldQuarantine
+      ? Math.max(batch.quantity_quarantined, batch.quantity_on_hand - batch.quantity_reserved)
+      : recallStatus === 'resolved'
+      ? 0
+      : batch.quantity_quarantined;
+
+    setBatches((prev) =>
+      prev.map((b) =>
+        b.id === batchId
+          ? {
+              ...b,
+              recall_status: recallStatus,
+              recall_reason: reason,
+              quantity_quarantined: nextQuarantined,
+              last_updated_at: nowIso,
+            }
+          : b
+      )
+    );
+
+    const medName = medicines.find((m) => m.id === batch.medicine_id)?.generic_name ?? 'Medicine';
+    if (recallStatus === 'recalled' || recallStatus === 'under_investigation') {
+      pushNotification({
+        title: `Batch ${recallStatus === 'recalled' ? 'RECALL & QUARANTINE' : 'INVESTIGATION'}: ${medName}`,
+        message: `Batch ${batch.batch_number || batch.id} marked ${recallStatus.replace('_', ' ')}. Reason: ${reason}. Strictly blocked from redistribution.`,
+        category: 'system',
+        priority: recallStatus === 'recalled' ? 'critical' : 'high',
+        target_hospital_id: batch.hospital_id,
+        created_by: actor.name,
+      });
+    }
+    appendAudit(
+      actor,
+      `BATCH_RECALL_${recallStatus.toUpperCase()}`,
+      'medicine_batch',
+      batch.batch_number || batch.id,
+      batch.recall_status ?? 'none',
+      recallStatus,
+      reason,
+      batch.hospital_id
+    );
+  };
+
+
+
   const sendBroadcastNotification: DataContextValue['sendBroadcastNotification'] = (params, actor) => {
     pushNotification({
       title: params.title,
@@ -1282,6 +1355,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         receiveStock,
         recordStockIssue,
         adjustStock,
+        setBatchRecallStatus,
         createTransferRequest,
         approveTransferBySource,
         rejectTransferBySource,

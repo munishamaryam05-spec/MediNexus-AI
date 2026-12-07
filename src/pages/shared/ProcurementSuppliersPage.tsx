@@ -68,22 +68,74 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
     [purchaseOrders, isAdminScope, hospitalId]
   );
 
+  const supplierWarnings = useMemo(() => {
+    return suppliers.map((s) => {
+      const sPos = purchaseOrders.filter((po) => po.supplier_id === s.id);
+      const delayedCount = sPos.filter((po) => po.status === 'delayed').length;
+      const singleSourceMeds = medicines.filter((m) => {
+        const offers = supplierMedicines.filter((sm) => sm.medicine_id === m.id);
+        return offers.length <= 1 && offers.some((o) => o.supplier_id === s.id);
+      });
+      const isAtRisk = delayedCount > 0 || s.on_time_rate_pct < 90;
+      return {
+        supplier: s,
+        totalPos: sPos.length,
+        delayedCount,
+        singleSourceCount: singleSourceMeds.length,
+        isAtRisk,
+        expectedVsActual: delayedCount > 0 ? `${s.avg_lead_time_days}d SLA → +3d delay trend` : `${s.avg_lead_time_days}d SLA (On Track)`,
+      };
+    });
+  }, [suppliers, purchaseOrders, medicines, supplierMedicines]);
+
   if (tab === 'suppliers') {
     return (
       <div className="space-y-5">
         <div>
-          <h2 className="text-xl font-bold text-[#142C49]">Supplier Management</h2>
-          <p className="text-xs text-slate-500">Verified pharmaceutical distributors, lead times, and on-time SLA metrics</p>
+          <h2 className="text-xl font-bold text-[#142C49]">Supplier Management &amp; Early Warning</h2>
+          <p className="text-xs text-slate-500">
+            Verified pharmaceutical distributors, delivery delay trends, single-source risks, and on-time SLA metrics
+          </p>
         </div>
+
+        {/* Smart Supplier Early Warning Banner */}
+        <div className="bg-white border border-slate-200 border-l-4 border-l-[#D97736] rounded-md p-4 shadow-card space-y-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#D97736] uppercase">
+            <AlertTriangle className="w-4 h-4" /> Smart Supplier Early Warning
+          </div>
+          <div className="grid sm:grid-cols-2 gap-2 text-xs">
+            {supplierWarnings
+              .filter((w) => w.isAtRisk)
+              .map((w) => (
+                <div key={w.supplier.id} className="p-2.5 rounded bg-[#FEF3EB]/60 border border-[#D97736]/30">
+                  <div className="font-bold text-[#142C49]">{w.supplier.name}</div>
+                  <div className="text-slate-600 mt-0.5">
+                    {w.expectedVsActual} • Delayed POs: <strong>{w.delayedCount}</strong> • On-time SLA: <strong>{w.supplier.on_time_rate_pct}%</strong>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </div>
+
         <div className="grid md:grid-cols-2 gap-4">
-          {suppliers.map((s) => (
+          {supplierWarnings.map(({ supplier: s, delayedCount, expectedVsActual, singleSourceCount, isAtRisk }) => (
             <div key={s.id} className="bg-white border border-slate-200 rounded-md p-5 shadow-card space-y-2">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-base text-[#142C49]">{s.name}</span>
-                <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#EAF4F2] text-[#087F75]">{s.code}</span>
+                <div className="flex items-center gap-1.5">
+                  {isAtRisk && (
+                    <span className="px-2 py-0.5 rounded bg-[#FEF3EB] text-[#D97736] text-[10px] font-bold uppercase">
+                      Delay Watch
+                    </span>
+                  )}
+                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#EAF4F2] text-[#087F75]">{s.code}</span>
+                </div>
               </div>
               <div className="text-xs text-slate-600">
                 Contact: {s.contact_person} • {s.email} • {s.phone}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Lead Trend: <strong className="text-[#142C49]">{expectedVsActual}</strong> • Delayed POs: <strong>{delayedCount}</strong> • Single-source items: <strong>{singleSourceCount}</strong>
               </div>
               <div className="grid grid-cols-3 gap-2 pt-2 text-xs">
                 <div className="p-2 rounded bg-slate-50 border border-slate-200">
@@ -92,7 +144,7 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
                 </div>
                 <div className="p-2 rounded bg-slate-50 border border-slate-200">
                   <div className="text-slate-500">On-Time SLA</div>
-                  <div className="font-bold text-[#087F75]">{s.on_time_rate_pct}%</div>
+                  <div className={`font-bold ${s.on_time_rate_pct < 90 ? 'text-[#D97736]' : 'text-[#087F75]'}`}>{s.on_time_rate_pct}%</div>
                 </div>
                 <div className="p-2 rounded bg-slate-50 border border-slate-200">
                   <div className="text-slate-500">Rating</div>

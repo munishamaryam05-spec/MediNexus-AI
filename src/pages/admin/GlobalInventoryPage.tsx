@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { Globe, Search } from 'lucide-react';
 import { useData } from '@/contexts/DataContext';
 import { CriticalityBadge, RiskBadge } from '@/components/StatusBadge';
+import { BatchTraceabilityPanel } from '@/components/BatchTraceabilityPanel';
 
 export const GlobalInventoryPage: React.FC = () => {
   const { predictions, hospitals } = useData();
   const [search, setSearch] = useState('');
   const [hospFilter, setHospFilter] = useState('ALL');
+  const [tab, setTab] = useState<'inventory' | 'traceability'>('inventory');
 
   const filtered = useMemo(() => {
     return predictions.filter((p) => {
@@ -23,13 +25,34 @@ export const GlobalInventoryPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-xl font-bold text-[#142C49] flex items-center gap-2">
-          <Globe className="w-5 h-5 text-[#087F75]" />
-          Global Medicine Inventory
-        </h2>
-        <p className="text-xs text-slate-500">Network-wide visibility across all active participating hospitals</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-[#142C49] flex items-center gap-2">
+            <Globe className="w-5 h-5 text-[#087F75]" />
+            Global Medicine Inventory
+          </h2>
+          <p className="text-xs text-slate-500">Network-wide visibility across all active participating hospitals</p>
+        </div>
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded">
+          <button
+            onClick={() => setTab('inventory')}
+            className={`px-3 py-1 rounded text-xs font-semibold ${tab === 'inventory' ? 'bg-white text-[#142C49] shadow-sm' : 'text-slate-600'}`}
+          >
+            Global Stock
+          </button>
+          <button
+            onClick={() => setTab('traceability')}
+            className={`px-3 py-1 rounded text-xs font-semibold ${tab === 'traceability' ? 'bg-white text-[#142C49] shadow-sm' : 'text-slate-600'}`}
+          >
+            Batch Traceability &amp; Recall
+          </button>
+        </div>
       </div>
+
+      {tab === 'traceability' ? (
+        <BatchTraceabilityPanel isAdminScope />
+      ) : (
+        <>
 
       <div className="bg-white border border-slate-200 rounded-md p-4 shadow-card flex flex-wrap gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -83,6 +106,8 @@ export const GlobalInventoryPage: React.FC = () => {
           </tbody>
         </table>
       </div>
+        </>
+      )}
     </div>
   );
 };

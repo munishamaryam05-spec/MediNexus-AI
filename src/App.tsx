@@ -20,6 +20,7 @@ import { AiAssistantPage } from '@/pages/shared/AiAssistantPage';
 import { AuditDataQualityPage, NotificationsPage } from '@/pages/shared/NotificationsAuditPage';
 import { HospitalMedicineCriticalityPage, SettingsCriticalityPage, StaffManagementPage } from '@/pages/shared/StaffSettingsPage';
 import { AdminOverviewPage } from '@/pages/admin/AdminOverviewPage';
+import { NetworkRescueCentrePage } from '@/pages/admin/NetworkRescueCentrePage';
 import { HospitalManagementPage } from '@/pages/admin/HospitalManagementPage';
 import { GlobalInventoryPage } from '@/pages/admin/GlobalInventoryPage';
 import {
@@ -88,6 +89,7 @@ export const App: React.FC = () => {
             >
               <Route index element={<Navigate to="overview" replace />} />
               <Route path="overview" element={<AdminOverviewPage />} />
+              <Route path="network-rescue" element={<NetworkRescueCentrePage />} />
               <Route path="hospitals" element={<HospitalManagementPage />} />
               <Route path="inventory" element={<GlobalInventoryPage />} />
               <Route path="stockout" element={<StockoutIntelligencePage isAdminScope />} />

@@ -3,17 +3,28 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowRight,
+  ArrowUpRight,
+  Barcode,
   Bot,
   Building2,
   CalendarClock,
   CheckCircle2,
+  FlaskConical,
   Mail,
   MapPin,
   Phone,
+  ShieldAlert,
   ShieldCheck,
+  ShoppingCart,
   TrendingUp,
+  Truck,
 } from 'lucide-react';
 import { useData } from '@/contexts/DataContext';
+import {
+  AiRescueWorkflowVisual,
+  HeroCommandIllustration,
+  ProductShowcaseSection,
+} from '@/components/LandingVisuals';
 
 export const LandingPage: React.FC = () => {
   const { registerHospitalRequest } = useData();
@@ -50,36 +61,39 @@ export const LandingPage: React.FC = () => {
     });
   };
 
+  const openOnboarding = () => {
+    setSubmittedCode(null);
+    setShowRegister(true);
+  };
+
   return (
     <div className="min-h-screen bg-[#F4F6F9] text-[#142C49] flex flex-col">
-      {/* Top Navbar — Hospital Sign In ONLY */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      {/* Sticky Navigation Bar — Hospital Sign In ONLY (no public Admin login) */}
+      <header className="bg-white/95 backdrop-blur border-b border-slate-200 sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded bg-[#142C49] flex items-center justify-center text-white font-bold text-base">
               M
             </div>
-            <div>
+            <div className="flex items-center gap-2">
               <span className="font-bold text-lg tracking-tight text-[#142C49]">MediNexus AI</span>
-              <span className="hidden sm:inline-block ml-2 text-xs font-medium text-[#087F75] bg-[#EAF4F2] px-2 py-0.5 rounded">
+              <span className="hidden sm:inline-block text-[11px] font-semibold text-[#087F75] bg-[#EAF4F2] px-2 py-0.5 rounded border border-[#087F75]/20">
                 Clinical Supply Network
               </span>
             </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <a href="#about" className="hover:text-[#142C49]">About</a>
-            <a href="#features" className="hover:text-[#142C49]">Capabilities</a>
-            <a href="#contact" className="hover:text-[#142C49]">Contact</a>
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+            <a href="#about" className="hover:text-[#142C49] transition-colors">About</a>
+            <a href="#capabilities" className="hover:text-[#142C49] transition-colors">Capabilities</a>
+            <a href="#contact" className="hover:text-[#142C49] transition-colors">Contact</a>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
-              onClick={() => {
-                setSubmittedCode(null);
-                setShowRegister(true);
-              }}
-              className="hidden sm:inline-flex items-center px-3.5 py-2 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#142C49] transition-colors"
+              type="button"
+              onClick={openOnboarding}
+              className="hidden sm:inline-flex items-center px-3.5 py-2 rounded border border-slate-300 bg-white hover:bg-[#EAF4F2]/60 text-xs font-semibold text-[#142C49] transition-colors"
             >
               Register Hospital
             </button>
@@ -94,21 +108,23 @@ export const LandingPage: React.FC = () => {
         </div>
       </header>
 
-      {/* Hero Section */}
+      {/* 1. Asymmetric Hero Section */}
       <section className="bg-[#142C49] text-white border-b border-[#0E1F35]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-22 grid lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded bg-white/10 border border-white/15 text-xs font-semibold tracking-wider uppercase text-[#EAF4F2] mb-5">
-              PREDICT → DISCOVER → REDISTRIBUTE → PREVENT
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20 grid lg:grid-cols-12 gap-10 items-center">
+          <div className="lg:col-span-6 space-y-6">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded bg-[#087F75]/25 border border-[#087F75] text-xs font-semibold tracking-wider uppercase text-[#EAF4F2]">
+              Intelligent Clinical Supply Network
             </div>
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight">
-              Intelligent Multi-Hospital Medicine Supply &amp; Stockout Prevention Network
+
+            <h1 className="text-3xl sm:text-4xl lg:text-[44px] font-bold tracking-tight leading-[1.12]">
+              Every Hospital Connected. Every Critical Medicine Within Reach.
             </h1>
-            <p className="mt-5 text-base sm:text-lg text-slate-300 max-w-2xl leading-relaxed">
-              MediNexus AI connects hospital pharmacies to predict critical medicine shortages days before they occur,
-              discover verified surplus across partner institutions, and coordinate safe FEFO redistribution.
+
+            <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-xl">
+              MediNexus AI predicts medicine shortages, discovers safe surplus across participating hospitals and coordinates intelligent redistribution before patients are affected.
             </p>
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+
+            <div className="flex flex-wrap items-center gap-3.5 pt-1">
               <Link
                 to="/login"
                 className="inline-flex items-center gap-2 px-5 py-3 rounded bg-[#087F75] hover:bg-[#06665E] text-white font-semibold text-sm transition-colors"
@@ -117,114 +133,333 @@ export const LandingPage: React.FC = () => {
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <button
-                onClick={() => {
-                  setSubmittedCode(null);
-                  setShowRegister(true);
-                }}
+                type="button"
+                onClick={openOnboarding}
                 className="inline-flex items-center gap-2 px-5 py-3 rounded border border-white/25 hover:bg-white/10 text-white font-semibold text-sm transition-colors"
               >
                 Request Hospital Onboarding
               </button>
             </div>
-          </div>
 
-          <div className="lg:col-span-5">
-            <div className="bg-[#0E1F35] border border-white/15 rounded-md p-6 shadow-elevated space-y-4">
-              <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[#EAF4F2]">
-                  Core Clinical Supply Loop
-                </span>
-                <span className="text-[11px] font-mono text-emerald-300">ZERO-WASTE PROTOCOL</span>
-              </div>
+            {/* Trust / Technology Indicator Row (Actual Implemented Capabilities) */}
+            <div className="pt-4 border-t border-white/15 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               {[
-                { step: '01 PREDICT', title: 'Deterministic Stockout Engine', desc: 'Tracks daily burn, 7d/30d trends, lead times & safety floors.' },
-                { step: '02 DISCOVER', title: 'Verified Network Search', desc: 'AI Assistant surfaces surplus at partner hospitals without risking their safety stock.' },
-                { step: '03 REDISTRIBUTE', title: 'Atomic Transfer Workflow', desc: 'Source approval, central clearance, stock reservation, dispatch & receipt.' },
-                { step: '04 PREVENT', title: 'FEFO Expiry Protection', desc: 'Blocks expired/quarantined batches and routes near-expiry stock to high-burn wards.' },
+                { label: 'Deterministic Forecast', sub: 'Burn & Lead Time' },
+                { label: 'FEFO Protection', sub: 'Expiry Guarded' },
+                { label: 'Safety-Stock Floor', sub: 'Donor Protected' },
+                { label: 'Row-Level Isolation', sub: 'Audit Logged' },
               ].map((item) => (
-                <div key={item.step} className="flex items-start gap-3">
-                  <span className="px-2 py-0.5 rounded bg-[#087F75]/30 border border-[#087F75] text-[11px] font-mono font-semibold text-[#EAF4F2] shrink-0">
-                    {item.step}
-                  </span>
-                  <div>
-                    <div className="text-sm font-semibold text-white">{item.title}</div>
-                    <div className="text-xs text-slate-300 mt-0.5">{item.desc}</div>
-                  </div>
+                <div key={item.label}>
+                  <div className="font-semibold text-[#EAF4F2]">{item.label}</div>
+                  <div className="text-[11px] text-slate-400">{item.sub}</div>
                 </div>
               ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-6">
+            <HeroCommandIllustration />
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Network Visualisation Section */}
+      <section id="about" className="bg-white border-b border-slate-200 py-14">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="max-w-2xl">
+              <span className="text-xs font-mono font-semibold uppercase tracking-wider text-[#087F75]">
+                Multi-Hospital Coordination Architecture
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#142C49] mt-1">
+                From Isolated Pharmacies to a Coordinated Supply Network
+              </h2>
+            </div>
+            <span className="text-xs font-mono px-2.5 py-1 rounded bg-[#F4F6F9] border border-slate-200 text-slate-600">
+              Illustrative Network Demonstration (Not a Live Map)
+            </span>
+          </div>
+
+          <div className="bg-[#F4F6F9] border border-slate-200 rounded-md p-6 grid md:grid-cols-3 gap-6 items-center">
+            {/* Donor Node */}
+            <div className="bg-white border border-slate-200 border-l-4 border-l-[#087F75] rounded p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-[#087F75] uppercase">
+                <span>Participating Donor Node</span>
+                <span>Surplus Verified</span>
+              </div>
+              <div className="font-bold text-sm text-[#142C49]">Partner Hospital Pharmacy</div>
+              <p className="text-xs text-slate-600">
+                Holds valid non-expired stock above its safety stock + 7-day demand buffer.
+              </p>
+            </div>
+
+            {/* Central Intelligence */}
+            <div className="bg-[#142C49] text-white rounded p-5 text-center space-y-2 relative">
+              <div className="text-[11px] font-mono uppercase text-[#EAF4F2]">Central Network Intelligence</div>
+              <div className="font-bold text-base">Safe Transferable Calculation</div>
+              <div className="flex items-center justify-center gap-2 text-xs text-slate-300">
+                <span>Source Approval</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#087F75]" />
+                <span>Dispatch</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#087F75]" />
+                <span>Receipt</span>
+              </div>
+            </div>
+
+            {/* Receiving Node */}
+            <div className="bg-white border border-slate-200 border-l-4 border-l-[#D84F54] rounded p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-[#D84F54] uppercase">
+                <span>Shortage Alert Node</span>
+                <span>Rescue Target</span>
+              </div>
+              <div className="font-bold text-sm text-[#142C49]">Hospital Experiencing Shortage</div>
+              <p className="text-xs text-slate-600">
+                Receives verified batch stock before clinical stockout occurs, with full audit trail.
+              </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* About & Features */}
-      <section id="about" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-        <div className="max-w-3xl">
-          <h2 className="text-2xl font-bold text-[#142C49]">About MediNexus AI</h2>
-          <p className="mt-3 text-slate-600 leading-relaxed">
-            Hospital pharmacies often face simultaneous crises: life-saving drugs running out in one ICU while identical
-            batches sit near expiry in a neighboring facility. MediNexus AI provides role-isolated hospital workspaces
-            governed by strict row-level security, deterministic forecasting, and verified AI decision support.
-          </p>
+      {/* 3. Core Platform Workflow: PREDICT -> DISCOVER -> REDISTRIBUTE -> PREVENT */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-8">
+        <div className="max-w-2xl">
+          <span className="text-xs font-mono font-semibold uppercase tracking-wider text-[#087F75]">
+            Core Clinical Supply Loop
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-bold text-[#142C49] mt-1">
+            PREDICT → DISCOVER → REDISTRIBUTE → PREVENT
+          </h2>
         </div>
 
-        <div id="features" className="mt-10 grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {[
-            {
-              icon: Activity,
-              title: 'Stockout Intelligence',
-              desc: 'Calculates Days of Stock Remaining, detects unusual consumption spikes, and flags insufficient data honestly.',
-            },
-            {
-              icon: CalendarClock,
-              title: 'FEFO Expiry Management',
-              desc: 'Tracks batches across 7, 30, 60, and 90-day windows and prevents redistribution of expired or quarantined stock.',
-            },
-            {
-              icon: Bot,
-              title: 'Grounded AI Assistants',
-              desc: 'Role-aware Hospital & Network AI assistants that only cite verified inventory quantities and never auto-approve transfers.',
-            },
-            {
-              icon: Building2,
-              title: 'Isolated Hospital Workspaces',
-              desc: 'Every hospital manages its own master inventory, batches, consumption, staff, and procurement independently.',
-            },
-            {
-              icon: TrendingUp,
-              title: 'Demand & Procurement Intelligence',
-              desc: 'Prioritizes safe inter-hospital redistribution before recommending new supplier purchase orders.',
-            },
-            {
-              icon: ShieldCheck,
-              title: 'Immutable Audit & Data Quality',
-              desc: 'Detects missing batch numbers or stale records and logs every sensitive action with actor, timestamp, and reason.',
-            },
-          ].map((feat) => {
-            const Icon = feat.icon;
-            return (
-              <div key={feat.title} className="bg-white border border-slate-200 rounded-md p-5 shadow-card">
-                <div className="w-9 h-9 rounded bg-[#EAF4F2] text-[#087F75] flex items-center justify-center mb-3">
-                  <Icon className="w-5 h-5" />
-                </div>
-                <h3 className="font-semibold text-base text-[#142C49]">{feat.title}</h3>
-                <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">{feat.desc}</p>
+        <div className="grid md:grid-cols-2 gap-6">
+          {/* PREDICT */}
+          <div className="bg-white border border-slate-200 rounded-md p-6 shadow-card grid sm:grid-cols-12 gap-4 items-center">
+            <div className="sm:col-span-5 bg-[#142C49] text-white rounded p-4 space-y-2">
+              <div className="text-[10px] font-mono uppercase text-[#EAF4F2]">01 • PREDICT</div>
+              <div className="flex items-end gap-1.5 h-14 pt-2">
+                <div className="flex-1 bg-[#087F75] h-12 rounded-t" />
+                <div className="flex-1 bg-[#087F75] h-10 rounded-t" />
+                <div className="flex-1 bg-[#D97736] h-6 rounded-t" />
+                <div className="flex-1 bg-[#D84F54] h-3 rounded-t" />
               </div>
-            );
-          })}
+              <div className="text-[11px] font-mono text-[#F87171]">Alert: ≤3d Remaining</div>
+            </div>
+            <div className="sm:col-span-7 space-y-2">
+              <h3 className="text-lg font-bold text-[#142C49]">PREDICT</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Predict upcoming medicine shortages using consumption trends, available stock and supplier lead times.
+              </p>
+            </div>
+          </div>
+
+          {/* DISCOVER */}
+          <div className="bg-white border border-slate-200 rounded-md p-6 shadow-card grid sm:grid-cols-12 gap-4 items-center">
+            <div className="sm:col-span-5 bg-[#EAF4F2] border border-[#087F75]/30 rounded p-4 space-y-2">
+              <div className="text-[10px] font-mono uppercase text-[#087F75] font-bold">02 • DISCOVER</div>
+              <div className="space-y-1.5 text-[11px]">
+                <div className="bg-white px-2 py-1 rounded border border-slate-200 flex justify-between">
+                  <span>Hospital B</span>
+                  <span className="font-mono font-bold text-[#087F75]">Surplus</span>
+                </div>
+                <div className="bg-white px-2 py-1 rounded border border-slate-200 flex justify-between">
+                  <span>Safety Floor</span>
+                  <span className="font-mono text-slate-500">Protected</span>
+                </div>
+              </div>
+            </div>
+            <div className="sm:col-span-7 space-y-2">
+              <h3 className="text-lg font-bold text-[#142C49]">DISCOVER</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Discover potential surplus stock across the hospital network without compromising donor hospital safety.
+              </p>
+            </div>
+          </div>
+
+          {/* REDISTRIBUTE */}
+          <div className="bg-white border border-slate-200 rounded-md p-6 shadow-card grid sm:grid-cols-12 gap-4 items-center">
+            <div className="sm:col-span-5 bg-[#F4F6F9] border border-slate-200 rounded p-4 space-y-2">
+              <div className="text-[10px] font-mono uppercase text-[#142C49] font-bold">03 • REDISTRIBUTE</div>
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span className="px-2 py-1 rounded bg-white border border-slate-200">Source</span>
+                <ArrowRight className="w-4 h-4 text-[#087F75]" />
+                <span className="px-2 py-1 rounded bg-[#087F75] text-white">Receipt</span>
+              </div>
+              <div className="text-[10px] font-mono text-slate-500">Reserve → Dispatch → Reconcile</div>
+            </div>
+            <div className="sm:col-span-7 space-y-2">
+              <h3 className="text-lg font-bold text-[#142C49]">REDISTRIBUTE</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Coordinate human-approved, safe hospital-to-hospital medicine redistribution.
+              </p>
+            </div>
+          </div>
+
+          {/* PREVENT */}
+          <div className="bg-white border border-slate-200 rounded-md p-6 shadow-card grid sm:grid-cols-12 gap-4 items-center">
+            <div className="sm:col-span-5 bg-[#FEF3EB] border border-[#D97736]/30 rounded p-4 space-y-2">
+              <div className="text-[10px] font-mono uppercase text-[#D97736] font-bold">04 • PREVENT</div>
+              <div className="flex gap-1 text-[10px] font-mono">
+                <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200">7d</span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200">30d</span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200">60d</span>
+                <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200">90d</span>
+              </div>
+              <div className="text-[11px] font-semibold text-[#142C49]">FEFO Batch Priority</div>
+            </div>
+            <div className="sm:col-span-7 space-y-2">
+              <h3 className="text-lg font-bold text-[#142C49]">PREVENT</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Identify expiry risks and support better stock utilisation through FEFO-based monitoring.
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Contact Section */}
-      <section id="contact" className="bg-white border-t border-slate-200 py-12 mt-auto">
+      {/* 4. Interactive Product Showcase */}
+      <section className="bg-white border-y border-slate-200 py-14">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+          <div className="max-w-2xl">
+            <span className="text-xs font-mono font-semibold uppercase tracking-wider text-[#087F75]">
+              Platform Workspaces
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#142C49] mt-1">
+              Built for Hospital Pharmacies and Central Network Command
+            </h2>
+          </div>
+          <ProductShowcaseSection />
+        </div>
+      </section>
+
+      {/* 5. AI Network Rescue Section */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-6">
+        <div className="max-w-2xl">
+          <span className="text-xs font-mono font-semibold uppercase tracking-wider text-[#087F75]">
+            AI Network Rescue Centre
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-bold text-[#142C49] mt-1">
+            When One Hospital Faces a Shortage, The Network Responds.
+          </h2>
+        </div>
+        <AiRescueWorkflowVisual />
+      </section>
+
+      {/* 6. Balanced Feature Highlights Grid */}
+      <section id="capabilities" className="bg-white border-y border-slate-200 py-14">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <div className="max-w-2xl">
+            <span className="text-xs font-mono font-semibold uppercase tracking-wider text-[#087F75]">
+              Platform Capabilities
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#142C49] mt-1">
+              Ten Integrated Clinical Supply Safeguards
+            </h2>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { icon: ShieldAlert, title: 'Predictive Stockout Intelligence', desc: 'Deterministic burn-rate and lead-time risk horizons.', span: 'lg:col-span-2' },
+              { icon: Bot, title: 'Explainable AI Recommendations', desc: 'Grounded factors citing verified inventory only.', span: '' },
+              { icon: ShieldCheck, title: 'Medicine Criticality Monitoring', desc: 'Configurable WHO Essential & Life-Saving tiers.', span: '' },
+              { icon: Barcode, title: 'Medicine Batch Traceability', desc: 'GS1 barcode parsing and recall quarantine blocking.', span: '' },
+              { icon: CalendarClock, title: 'Smart Expiry & FEFO Protection', desc: '7/30/60/90-day tracking and expired lot blocks.', span: '' },
+              { icon: ArrowUpRight, title: 'Hospital-to-Hospital Redistribution', desc: 'Atomic reserve, dispatch, and receipt lifecycle.', span: 'lg:col-span-2' },
+              { icon: Truck, title: 'Supplier Early Warning', desc: 'Delivery delay trends and single-source risk flags.', span: '' },
+              { icon: FlaskConical, title: 'Network Digital Twin', desc: 'Non-destructive multi-hospital stress simulations.', span: '' },
+              { icon: ShoppingCart, title: 'Procurement Intelligence', desc: 'Prioritizes safe redistribution before new POs.', span: '' },
+              { icon: Activity, title: 'Audit & Accountability', desc: 'Append-only audit trail and data quality checks.', span: '' },
+            ].map((f) => {
+              const Icon = f.icon;
+              return (
+                <div
+                  key={f.title}
+                  className={`bg-[#F4F6F9] border border-slate-200 rounded-md p-4 hover:border-[#087F75] transition-colors ${f.span}`}
+                >
+                  <div className="w-8 h-8 rounded bg-white border border-slate-200 text-[#087F75] flex items-center justify-center mb-3">
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <h3 className="font-bold text-sm text-[#142C49]">{f.title}</h3>
+                  <p className="text-xs text-slate-600 mt-1">{f.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 7. Intended Impact Section */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <span className="text-xs font-mono font-semibold uppercase tracking-wider text-[#087F75]">
+              Healthcare Resilience Goals
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#142C49] mt-1">
+              Designed for Clinical Reliability &amp; Zero-Waste Stewardship
+            </h2>
+          </div>
+          <span className="text-xs text-slate-500">
+            Platform distinguishes actual recorded outcomes from modeled estimates and simulations.
+          </span>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {[
+            'Prevent avoidable stock shortages',
+            'Improve medicine availability',
+            'Reduce medicine wastage',
+            'Support responsible redistribution',
+            'Strengthen hospital coordination',
+          ].map((goal, idx) => (
+            <div key={goal} className="bg-white border border-slate-200 border-t-2 border-t-[#087F75] rounded-md p-4 shadow-card">
+              <div className="text-[11px] font-mono text-[#087F75] font-bold">GOAL 0{idx + 1}</div>
+              <div className="text-sm font-bold text-[#142C49] mt-1.5">{goal}</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 8. Bold Final Call to Action */}
+      <section className="bg-[#142C49] text-white border-t border-[#0E1F35] py-14">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-5">
+          <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight">
+            Build a More Connected and Resilient Medicine Supply Network.
+          </h2>
+          <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto">
+            Bring hospital pharmacies together through predictive intelligence, safe redistribution and coordinated supply management.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3.5 pt-2">
+            <Link
+              to="/login"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded bg-[#087F75] hover:bg-[#06665E] text-white font-semibold text-sm transition-colors"
+            >
+              Hospital Sign In
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+            <button
+              type="button"
+              onClick={openOnboarding}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded border border-white/25 hover:bg-white/10 text-white font-semibold text-sm transition-colors"
+            >
+              Request Hospital Onboarding
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 9. Contact Footer */}
+      <footer id="contact" className="bg-white border-t border-slate-200 py-10 mt-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid md:grid-cols-3 gap-8">
           <div>
-            <div className="font-bold text-lg text-[#142C49]">MediNexus AI Network</div>
-            <p className="mt-2 text-sm text-slate-600">
-              National Healthcare Supply Resilience &amp; Pharmacy Coordination Platform.
+            <div className="font-bold text-base text-[#142C49] flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-[#087F75]" /> MediNexus AI Network
+            </div>
+            <p className="mt-2 text-xs text-slate-600 leading-relaxed">
+              Multi-Hospital Medicine Supply, Stockout Prediction and Redistribution Network.
             </p>
           </div>
-          <div className="space-y-2 text-sm text-slate-600">
+          <div className="space-y-2 text-xs text-slate-600">
             <div className="font-semibold text-[#142C49]">Network Operations Desk</div>
             <div className="flex items-center gap-2">
               <Mail className="w-4 h-4 text-[#087F75]" />
@@ -235,23 +470,28 @@ export const LandingPage: React.FC = () => {
               <span>+91-22-4890-7100 (24×7 Emergency Pharmacy Desk)</span>
             </div>
           </div>
-          <div className="space-y-2 text-sm text-slate-600">
+          <div className="space-y-2 text-xs text-slate-600">
             <div className="font-semibold text-[#142C49]">Headquarters</div>
             <div className="flex items-center gap-2">
               <MapPin className="w-4 h-4 text-[#087F75]" />
               <span>HealthTech Innovation Corridor, Mumbai, India</span>
             </div>
+            <div className="flex items-center gap-2 text-[#087F75] font-medium">
+              <TrendingUp className="w-4 h-4" />
+              <span>PREDICT → DISCOVER → REDISTRIBUTE → PREVENT</span>
+            </div>
           </div>
         </div>
-      </section>
+      </footer>
 
-      {/* Hospital Registration Request Modal */}
+      {/* Preserved Hospital Registration Request Modal */}
       {showRegister && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-md border border-slate-200 shadow-elevated max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
               <h3 className="text-lg font-bold text-[#142C49]">Hospital Network Onboarding Request</h3>
               <button
+                type="button"
                 onClick={() => setShowRegister(false)}
                 className="text-sm text-slate-500 hover:text-[#142C49]"
               >
@@ -268,6 +508,7 @@ export const LandingPage: React.FC = () => {
                   Central Network Administrator verification and activation.
                 </p>
                 <button
+                  type="button"
                   onClick={() => setShowRegister(false)}
                   className="mt-2 px-4 py-2 rounded bg-[#142C49] text-white text-sm font-semibold"
                 >

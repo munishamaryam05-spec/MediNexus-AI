@@ -123,3 +123,21 @@ export function resolveEffectiveTheme(theme: WorkspaceTheme): 'light' | 'dark' {
     ? 'dark'
     : 'light';
 }
+
+export function applyHospitalThemeToDocument(theme: WorkspaceTheme): 'light' | 'dark' {
+  const resolved = resolveEffectiveTheme(theme);
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.classList.toggle('medinexus-dark', resolved === 'dark');
+    document.body?.classList.toggle('medinexus-dark', resolved === 'dark');
+  }
+  return resolved;
+}
+
+export function clearHospitalThemeFromDocument(): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.removeAttribute('data-theme');
+    document.documentElement.classList.remove('medinexus-dark');
+    document.body?.classList.remove('medinexus-dark');
+  }
+}

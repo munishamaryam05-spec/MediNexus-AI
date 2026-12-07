@@ -3,6 +3,7 @@ import { Download, Edit3, PackagePlus, Plus, Search, SlidersHorizontal } from 'l
 import { useAuth } from '@/contexts/AuthContext';
 import { useData } from '@/contexts/DataContext';
 import { CriticalityBadge } from '@/components/StatusBadge';
+import { BatchTraceabilityPanel } from '@/components/BatchTraceabilityPanel';
 import { ClinicalCriticality, Medicine, MedicineBatch } from '@/types';
 import { exportToCsv, formatCurrency, formatDate } from '@/utils/formatters';
 
@@ -30,7 +31,7 @@ export const MedicineInventoryPage: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [activeTab, setActiveTab] = useState<'batches' | 'movements'>('batches');
+  const [activeTab, setActiveTab] = useState<'batches' | 'movements' | 'traceability'>('batches');
 
   // Modals
   const [showAddMed, setShowAddMed] = useState(false);
@@ -296,10 +297,20 @@ export const MedicineInventoryPage: React.FC = () => {
           >
             Stock Ledger ({hospitalMovements.length})
           </button>
+          <button
+            onClick={() => setActiveTab('traceability')}
+            className={`px-3 py-1 rounded text-xs font-semibold ${
+              activeTab === 'traceability' ? 'bg-white text-[#142C49] shadow-sm' : 'text-slate-600'
+            }`}
+          >
+            Traceability &amp; Recall
+          </button>
         </div>
       </div>
 
-      {activeTab === 'batches' ? (
+      {activeTab === 'traceability' ? (
+        <BatchTraceabilityPanel />
+      ) : activeTab === 'batches' ? (
         <div className="bg-white border border-slate-200 rounded-md shadow-card overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>

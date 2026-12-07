@@ -28,6 +28,8 @@ import { useData } from '@/contexts/DataContext';
 import {
   HOSPITAL_SETTINGS_EVENT,
   HospitalUserSettings,
+  applyHospitalThemeToDocument,
+  clearHospitalThemeFromDocument,
   loadHospitalUserSettings,
   resolveEffectiveTheme,
 } from '@/services/hospitalSettingsStore';
@@ -70,7 +72,8 @@ export const HospitalLayout: React.FC = () => {
     const sync = () => {
       const next = loadHospitalUserSettings(user?.id ?? 'guest', user?.hospital_id ?? null).appearance;
       setAppearance(next);
-      setEffectiveTheme(resolveEffectiveTheme(next.theme));
+      const resolved = applyHospitalThemeToDocument(next.theme);
+      setEffectiveTheme(resolved);
     };
     sync();
     window.addEventListener(HOSPITAL_SETTINGS_EVENT, sync);
@@ -79,6 +82,7 @@ export const HospitalLayout: React.FC = () => {
     return () => {
       window.removeEventListener(HOSPITAL_SETTINGS_EVENT, sync);
       mq?.removeEventListener?.('change', sync);
+      clearHospitalThemeFromDocument();
     };
   }, [user?.id, user?.hospital_id]);
 
@@ -98,9 +102,11 @@ export const HospitalLayout: React.FC = () => {
 
   return (
     <div
-      className={`min-h-screen flex bg-[#F4F6F9] text-[#142C49] ${isDark ? 'medinexus-dark' : ''} ${
-        isCompact ? 'medinexus-compact' : ''
-      }`}
+      data-theme={effectiveTheme}
+      style={{ backgroundColor: 'var(--app-background)', color: 'var(--primary-text)' }}
+      className={`min-h-screen flex ${
+        isDark ? 'bg-[#101923] text-[#F1F5F9] medinexus-dark' : 'bg-[#F4F6F9] text-[#142C49]'
+      } ${isCompact ? 'medinexus-compact' : ''}`}
     >
       {/* Mobile overlay */}
       {sidebarOpen && (

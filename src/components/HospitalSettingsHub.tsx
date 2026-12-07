@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -19,6 +19,7 @@ import {
   InterfaceDensity,
   SidebarPreference,
   WorkspaceTheme,
+  applyHospitalThemeToDocument,
   loadHospitalUserSettings,
   saveHospitalUserSettings,
 } from '@/services/hospitalSettingsStore';
@@ -46,10 +47,11 @@ export const HospitalSettingsHub: React.FC = () => {
   const { hospitals, profiles, updateHospitalProfile, sendBroadcastNotification } = useData();
 
   const userId = user?.id ?? 'guest';
-  const hospitalId = user?.hospital_id ?? 'hosp-a';
-  const hospital = hospitals.find((h) => h.id === hospitalId);
+  const hospitalId = user?.hospital_id ?? null;
+  const displayHospitalId = hospitalId ?? 'hosp-a';
+  const hospital = hospitals.find((h) => h.id === displayHospitalId);
   const hospitalAdminProfile = profiles.find(
-    (p) => p.hospital_id === hospitalId && p.role === 'hospital_admin'
+    (p) => p.hospital_id === displayHospitalId && p.role === 'hospital_admin'
   );
   const canEditHospital = user?.role === 'hospital_admin' || user?.role === 'central_admin';
 
@@ -59,6 +61,12 @@ export const HospitalSettingsHub: React.FC = () => {
   const [draft, setDraft] = useState<HospitalUserSettings>(() =>
     loadHospitalUserSettings(userId, hospitalId)
   );
+
+  useEffect(() => {
+    const loaded = loadHospitalUserSettings(userId, hospitalId);
+    setSettings(loaded);
+    setDraft(loaded);
+  }, [userId, hospitalId]);
 
   // Personal fields synced with AuthContext user
   const [personalDraft, setPersonalDraft] = useState({
@@ -186,6 +194,7 @@ export const HospitalSettingsHub: React.FC = () => {
     }
 
     saveHospitalUserSettings(userId, hospitalId, draft);
+    applyHospitalThemeToDocument(draft.appearance.theme);
     setSettings(draft);
     setIsEditing(false);
     setBanner({

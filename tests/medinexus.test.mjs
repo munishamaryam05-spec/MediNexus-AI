@@ -196,3 +196,70 @@ test('HospitalSettingsHub has 6 sections and Medicine Criticality is a separate 
   assert.match(layout, /medinexus-dark/);
   assert.match(auth, /Password changes are disabled in Demo Mode/);
 });
+
+// 10. Dark Mode Application & Palette Verification
+test('Dark Mode CSS variables, data-theme attribute, Recharts styling, and compact density rules are valid', () => {
+  const css = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  const layout = fs.readFileSync(path.resolve(process.cwd(), 'src/layouts/HospitalLayout.tsx'), 'utf8');
+  const store = fs.readFileSync(path.resolve(process.cwd(), 'src/services/hospitalSettingsStore.ts'), 'utf8');
+  const hub = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HospitalSettingsHub.tsx'), 'utf8');
+
+  for (const token of [
+    '--app-background: #101923',
+    '--card-background: #1C2938',
+    '--secondary-background: #243445',
+    '--primary-text: #F1F5F9',
+    '--secondary-text: #A7B4C3',
+    '--border-color: #344456',
+    '--accent-color: #26A69A',
+  ]) {
+    assert.ok(css.includes(token), `Missing Dark Mode CSS variable ${token} in index.css`);
+  }
+  assert.match(css, /\[data-theme='dark'\]/);
+  assert.match(css, /\.recharts-default-tooltip/);
+  assert.match(css, /^\.medinexus-compact main/m);
+  assert.match(store, /applyHospitalThemeToDocument/);
+  assert.match(layout, /data-theme=\{effectiveTheme\}/);
+  assert.match(layout, /clearHospitalThemeFromDocument/);
+  assert.match(hub, /const hospitalId = user\?\.hospital_id \?\? null/);
+  assert.match(hub, /applyHospitalThemeToDocument/);
+});
+
+// 11. Hackathon Enhancement Features Verification
+test('AI Network Rescue Centre, Explainable AI, Digital Twin, Batch Traceability & Recall, and Supplier Warning are wired', () => {
+  const rescue = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/admin/NetworkRescueCentrePage.tsx'), 'utf8');
+  const rescueEng = fs.readFileSync(path.resolve(process.cwd(), 'src/services/rescueEngine.ts'), 'utf8');
+  const stockout = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/hospital/StockoutIntelligencePage.tsx'), 'utf8');
+  const sim = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/admin/SimulationPerformanceReportsPage.tsx'), 'utf8');
+  const trace = fs.readFileSync(path.resolve(process.cwd(), 'src/components/BatchTraceabilityPanel.tsx'), 'utf8');
+  const netSearch = fs.readFileSync(path.resolve(process.cwd(), 'src/services/networkSearchEngine.ts'), 'utf8');
+  const proc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/ProcurementSuppliersPage.tsx'), 'utf8');
+  const app = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+
+  assert.match(app, /path="network-rescue"/);
+  assert.match(rescue, /Network-Wide Medicine Shortage Rescue/);
+  assert.match(rescueEng, /buildShortageRescuePlan/);
+  assert.match(stockout, /Why is this medicine at risk\?/);
+  assert.match(sim, /AdvancedNetworkDigitalTwin/);
+  assert.match(sim, /\[ACTUAL\]/);
+  assert.match(sim, /\[ESTIMATED\]/);
+  assert.match(trace, /parseGs1OrManualBarcode/);
+  assert.match(netSearch, /recall_status !== 'recalled'/);
+  assert.match(proc, /Smart Supplier Early Warning/);
+});
+
+// 12. Public Landing Page Redesign & Security Verification
+test('LandingPage preserves Hospital Sign In, Onboarding, and hides private Admin portal', () => {
+  const landing = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/public/LandingPage.tsx'), 'utf8');
+  const visuals = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LandingVisuals.tsx'), 'utf8');
+
+  assert.match(landing, /Every Hospital Connected\. Every Critical Medicine Within Reach\./);
+  assert.match(landing, /When One Hospital Faces a Shortage, The Network Responds\./);
+  assert.match(landing, /Build a More Connected and Resilient Medicine Supply Network\./);
+  assert.match(landing, /to="\/login"/);
+  assert.match(landing, /registerHospitalRequest/);
+  assert.equal(landing.includes('nexus-command-portal'), false, 'Private admin route must never appear on public LandingPage');
+  assert.match(visuals, /HeroCommandIllustration/);
+  assert.match(visuals, /ProductShowcaseSection/);
+  assert.match(visuals, /AiRescueWorkflowVisual/);
+});
