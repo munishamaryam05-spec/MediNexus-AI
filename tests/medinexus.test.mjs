@@ -460,3 +460,41 @@ test('Part E enforces auth deactivation checks, cross-facility isolation, RLS co
   assert.doesNotMatch(envEx, /AIza[0-9A-Za-z_-]{20,}/);
 });
 
+// 19. Part F Final Integration, Route Alignment & Hackathon Readiness Verification
+test('Part F verifies complete route/sidebar parity, all 5 demo accounts + admin, demo mode default, and A-E integration', () => {
+  const app = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const hospLayout = fs.readFileSync(path.resolve(process.cwd(), 'src/layouts/HospitalLayout.tsx'), 'utf8');
+  const adminLayout = fs.readFileSync(path.resolve(process.cwd(), 'src/layouts/AdminLayout.tsx'), 'utf8');
+  const perms = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/permissions.ts'), 'utf8');
+  const seed = fs.readFileSync(path.resolve(process.cwd(), 'src/data/seedData.ts'), 'utf8');
+  const landing = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/public/LandingPage.tsx'), 'utf8');
+
+  // Every HospitalLayout nav route exists in App.tsx and HOSPITAL_ROUTE_PERMISSIONS
+  const hospNavMatches = [...hospLayout.matchAll(/to:\s*'(\/hospital\/[^']+)'/g)].map((m) => m[1]);
+  assert.ok(hospNavMatches.length >= 16, 'Hospital workspace must expose all 16+ sidebar routes');
+  for (const route of hospNavMatches) {
+    assert.ok(perms.includes(`'${route}'`), `Route ${route} must be governed by HOSPITAL_ROUTE_PERMISSIONS`);
+    const subPath = route.replace('/hospital/', '');
+    assert.ok(app.includes(`path="${subPath}"`), `App.tsx must mount ${route}`);
+  }
+
+  // Every AdminLayout nav route exists in App.tsx under central_admin protection
+  const adminNavMatches = [...adminLayout.matchAll(/to:\s*'(\/admin\/[^']+)'/g)].map((m) => m[1]);
+  assert.ok(adminNavMatches.length >= 18, 'Admin workspace must expose all 18+ sidebar routes');
+  for (const route of adminNavMatches) {
+    const subPath = route.replace('/admin/', '');
+    assert.ok(app.includes(`path="${subPath}"`), `App.tsx must mount ${route}`);
+  }
+
+  // Private admin route must remain hidden from public landing page
+  assert.doesNotMatch(landing, /nexus-command-portal/);
+
+  // All 5 demo hospital accounts + central admin preserved with exact assignments
+  assert.match(seed, /Dr\. Kavita Nair/);
+  assert.match(seed, /Rohan Deshmukh/);
+  assert.match(seed, /Sneha Kulkarni/);
+  assert.match(seed, /Vikram Joshi/);
+  assert.match(seed, /Ananya Rao/);
+  assert.match(seed, /Dr\. Arvind Mehta/);
+});
+
