@@ -30,3 +30,53 @@
     background-color: rgba(20, 44, 73, 0.35);
   }
 }
+
+/* Scoped Hospital Workspace Dark Theme */
+.medinexus-dark {
+  background-color: #0B1522 !important;
+  color: #E2E8F0 !important;
+}
+.medinexus-dark header {
+  background-color: #112238 !important;
+  border-color: #1E3A5F !important;
+  color: #F1F5F9 !important;
+}
+.medinexus-dark .bg-white {
+  background-color: #13263E !important;
+  color: #E2E8F0 !important;
+}
+.medinexus-dark .bg-slate-50,
+.medinexus-dark .bg-slate-100,
+.medinexus-dark .bg-\[\#F4F6F9\] {
+  background-color: #0F1E32 !important;
+  color: #CBD5E1 !important;
+}
+.medinexus-dark .text-\[\#142C49\],
+.medinexus-dark .text-slate-700,
+.medinexus-dark .text-slate-600 {
+  color: #E2E8F0 !important;
+}
+.medinexus-dark .text-slate-500,
+.medinexus-dark .text-slate-400 {
+  color: #94A3B8 !important;
+}
+.medinexus-dark .border-slate-200,
+.medinexus-dark .border-slate-300 {
+  border-color: #243E5C !important;
+}
+.medinexus-dark input,
+.medinexus-dark select,
+.medinexus-dark textarea {
+  background-color: #0B1522 !important;
+  color: #F1F5F9 !important;
+  border-color: #2C4A6E !important;
+}
+.medinexus-dark input:disabled,
+.medinexus-dark select:disabled,
+.medinexus-dark textarea:disabled {
+  background-color: #102033 !important;
+  color: #94A3B8 !important;
+}
+.medinexus-dark .medinexus-compact main {
+  padding: 0.75rem 1rem !important;
+}

@@ -11,11 +11,31 @@ interface AuthContextValue {
   signInDemoUser: (profileId: string) => void;
   signInAdmin: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   requestPasswordReset: (email: string) => Promise<{ ok: boolean; message: string }>;
+  updatePersonalProfile: (updates: { full_name: string; phone?: string; department?: string }) => Promise<{ ok: boolean; error?: string }>;
+  changePassword: (newPassword: string) => Promise<{ ok: boolean; message: string }>;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const SESSION_KEY = 'medinexus_session_user_id';
+const DEMO_PROFILE_PREFIX = 'medinexus_demo_profile_';
+
+function applyDemoProfileOverride(profile: Profile | null): Profile | null {
+  if (!profile) return null;
+  try {
+    const raw = localStorage.getItem(`${DEMO_PROFILE_PREFIX}${profile.id}`);
+    if (!raw) return profile;
+    const ov = JSON.parse(raw) as Partial<Pick<Profile, 'full_name' | 'phone' | 'department'>>;
+    return {
+      ...profile,
+      full_name: ov.full_name ?? profile.full_name,
+      phone: ov.phone ?? profile.phone,
+      department: ov.department ?? profile.department,
+    };
+  } catch {
+    return profile;
+  }
+}
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<Profile | null>(null);
@@ -42,7 +62,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const savedId = sessionStorage.getItem(SESSION_KEY);
       if (savedId) {
         const found = SEED_PROFILES.find((p) => p.id === savedId && p.is_active) ?? null;
-        setUser(found);
+        setUser(applyDemoProfileOverride(found));
       }
       setLoading(false);
     };
@@ -140,6 +160,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
+  const updatePersonalProfile = async (updates: {
+    full_name: string;
+    phone?: string;
+    department?: string;
+  }) => {
+    if (!user) return { ok: false, error: 'No active session.' };
+    if (DATA_MODE === 'supabase' && supabase) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          full_name: updates.full_name,
+          phone: updates.phone ?? null,
+          department: updates.department ?? null,
+        })
+        .eq('id', user.id);
+      if (error) return { ok: false, error: error.message };
+      setUser({ ...user, ...updates });
+      return { ok: true };
+    }
+
+    localStorage.setItem(`${DEMO_PROFILE_PREFIX}${user.id}`, JSON.stringify(updates));
+    setUser({ ...user, ...updates });
+    return { ok: true };
+  };
+
+  const changePassword = async (newPassword: string) => {
+    if (DATA_MODE === 'supabase' && supabase) {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) return { ok: false, message: error.message };
+      return { ok: true, message: 'Password updated successfully.' };
+    }
+    return {
+      ok: false,
+      message: 'Password changes are disabled in Demo Mode because no live authentication provider is connected.',
+    };
+  };
+
   const signOut = async () => {
     if (DATA_MODE === 'supabase' && supabase) {
       await supabase.auth.signOut();
@@ -158,6 +215,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInDemoUser,
         signInAdmin,
         requestPasswordReset,
+        updatePersonalProfile,
+        changePassword,
         signOut,
       }}
     >

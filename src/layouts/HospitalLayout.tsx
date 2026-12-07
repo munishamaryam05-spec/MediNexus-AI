@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -15,6 +15,7 @@ import {
   Menu,
   Package,
   Settings,
+  Shield,
   ShieldAlert,
   ShoppingCart,
   TrendingUp,
@@ -24,6 +25,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useData } from '@/contexts/DataContext';
+import {
+  HOSPITAL_SETTINGS_EVENT,
+  HospitalUserSettings,
+  loadHospitalUserSettings,
+  resolveEffectiveTheme,
+} from '@/services/hospitalSettingsStore';
 import { getRoleLabel } from '@/utils/formatters';
 
 const HOSPITAL_NAV = [
@@ -42,6 +49,7 @@ const HOSPITAL_NAV = [
   { to: '/hospital/notifications', label: 'Notifications', icon: Bell },
   { to: '/hospital/activity', label: 'Activity History', icon: History },
   { to: '/hospital/staff', label: 'Staff Management', icon: Users },
+  { to: '/hospital/medicine-criticality', label: 'Medicine Criticality', icon: Shield },
   { to: '/hospital/settings', label: 'Settings', icon: Settings },
 ];
 
@@ -50,6 +58,33 @@ export const HospitalLayout: React.FC = () => {
   const { hospitals, notifications } = useData();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const [appearance, setAppearance] = useState<HospitalUserSettings['appearance']>(() =>
+    loadHospitalUserSettings(user?.id ?? 'guest', user?.hospital_id ?? null).appearance
+  );
+  const [effectiveTheme, setEffectiveTheme] = useState<'light' | 'dark'>(() =>
+    resolveEffectiveTheme(loadHospitalUserSettings(user?.id ?? 'guest', user?.hospital_id ?? null).appearance.theme)
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      const next = loadHospitalUserSettings(user?.id ?? 'guest', user?.hospital_id ?? null).appearance;
+      setAppearance(next);
+      setEffectiveTheme(resolveEffectiveTheme(next.theme));
+    };
+    sync();
+    window.addEventListener(HOSPITAL_SETTINGS_EVENT, sync);
+    const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    mq?.addEventListener?.('change', sync);
+    return () => {
+      window.removeEventListener(HOSPITAL_SETTINGS_EVENT, sync);
+      mq?.removeEventListener?.('change', sync);
+    };
+  }, [user?.id, user?.hospital_id]);
+
+  const isCollapsed = appearance.sidebar === 'collapsed';
+  const isDark = effectiveTheme === 'dark';
+  const isCompact = appearance.density === 'compact';
 
   const hospital = hospitals.find((h) => h.id === user?.hospital_id);
   const unreadCount = notifications.filter(
@@ -62,7 +97,11 @@ export const HospitalLayout: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F4F6F9] text-[#142C49]">
+    <div
+      className={`min-h-screen flex bg-[#F4F6F9] text-[#142C49] ${isDark ? 'medinexus-dark' : ''} ${
+        isCompact ? 'medinexus-compact' : ''
+      }`}
+    >
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
@@ -73,7 +112,9 @@ export const HospitalLayout: React.FC = () => {
 
       {/* Sidebar */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-64 bg-[#142C49] text-white flex flex-col transition-transform duration-200 ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 ${
+          isCollapsed ? 'w-64 lg:w-[72px]' : 'w-64'
+        } bg-[#142C49] text-white flex flex-col transition-all duration-200 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -115,7 +156,7 @@ export const HospitalLayout: React.FC = () => {
               >
                 <span className="flex items-center gap-2.5 truncate">
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className={`truncate ${isCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
                 </span>
                 {item.to === '/hospital/notifications' && unreadCount > 0 && (
                   <span className="ml-2 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#D84F54] text-white">

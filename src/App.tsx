@@ -18,7 +18,7 @@ import { TransfersWorkflowPage } from '@/pages/shared/TransfersWorkflowPage';
 import { ProcurementSuppliersPage } from '@/pages/shared/ProcurementSuppliersPage';
 import { AiAssistantPage } from '@/pages/shared/AiAssistantPage';
 import { AuditDataQualityPage, NotificationsPage } from '@/pages/shared/NotificationsAuditPage';
-import { SettingsCriticalityPage, StaffManagementPage } from '@/pages/shared/StaffSettingsPage';
+import { HospitalMedicineCriticalityPage, SettingsCriticalityPage, StaffManagementPage } from '@/pages/shared/StaffSettingsPage';
 import { AdminOverviewPage } from '@/pages/admin/AdminOverviewPage';
 import { HospitalManagementPage } from '@/pages/admin/HospitalManagementPage';
 import { GlobalInventoryPage } from '@/pages/admin/GlobalInventoryPage';
@@ -73,6 +73,7 @@ export const App: React.FC = () => {
               <Route path="notifications" element={<NotificationsPage />} />
               <Route path="activity" element={<AuditDataQualityPage />} />
               <Route path="staff" element={<StaffManagementPage />} />
+              <Route path="medicine-criticality" element={<HospitalMedicineCriticalityPage />} />
               <Route path="settings" element={<SettingsCriticalityPage />} />
             </Route>
 

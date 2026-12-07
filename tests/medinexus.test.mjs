@@ -148,3 +148,51 @@ test('DataContext exposes explicit error state and does not fall back to SEED_* 
   assert.match(dc, /sbRpcDispatchTransfer/);
   assert.match(dc, /sbRpcReceiveTransfer/);
 });
+
+// 8. Additive Admin Settings Enhancement Verification
+test('AdminSettingsHub provides all 12 sections (A-L) and preserves existing Criticality Matrix & Demo Mode', () => {
+  const hub = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AdminSettingsHub.tsx'), 'utf8');
+  const store = fs.readFileSync(path.resolve(process.cwd(), 'src/services/adminSettingsStore.ts'), 'utf8');
+  const staffSettings = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/StaffSettingsPage.tsx'), 'utf8');
+
+  for (const code of ['A.', 'B.', 'C.', 'D.', 'E.', 'F.', 'G.', 'H.', 'I.', 'J.', 'K.', 'L.']) {
+    assert.ok(hub.includes(code), `Missing section ${code} in AdminSettingsHub`);
+  }
+  assert.match(store, /ADMIN_SETTINGS_STORAGE_KEY/);
+  assert.match(store, /resetAdminSettingsToDefault/);
+  assert.match(staffSettings, /MedicineCriticalityMatrix/);
+  assert.match(staffSettings, /isAdminScope \?/);
+});
+
+// 9. Hospital Settings & Separate Medicine Criticality Page Verification
+test('HospitalSettingsHub has 6 sections and Medicine Criticality is a separate sidebar page above Settings', () => {
+  const hub = fs.readFileSync(path.resolve(process.cwd(), 'src/components/HospitalSettingsHub.tsx'), 'utf8');
+  const store = fs.readFileSync(path.resolve(process.cwd(), 'src/services/hospitalSettingsStore.ts'), 'utf8');
+  const layout = fs.readFileSync(path.resolve(process.cwd(), 'src/layouts/HospitalLayout.tsx'), 'utf8');
+  const app = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const auth = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
+
+  for (const label of [
+    'Personal Information',
+    'Hospital Information',
+    'Appearance & Theme',
+    'Notification Preferences',
+    'Operational Preferences',
+    'Security & Account',
+  ]) {
+    assert.ok(hub.includes(label), `Missing section ${label} in HospitalSettingsHub`);
+  }
+  assert.equal(hub.includes('Medicine Criticality'), false, 'Medicine Criticality should be removed from HospitalSettingsHub');
+
+  const critIdx = layout.indexOf('/hospital/medicine-criticality');
+  const settingsIdx = layout.indexOf('/hospital/settings');
+  assert.ok(critIdx !== -1 && settingsIdx !== -1 && critIdx < settingsIdx, 'Medicine Criticality must appear immediately above Settings');
+  assert.match(app, /path="medicine-criticality"\s+element=\{<HospitalMedicineCriticalityPage \/>\}/);
+
+  assert.match(hub, /canEditHospital/);
+  assert.match(hub, /Assigned Role \(Protected\)/);
+  assert.match(hub, /Assigned Hospital \(Protected\)/);
+  assert.match(store, /resolveEffectiveTheme/);
+  assert.match(layout, /medinexus-dark/);
+  assert.match(auth, /Password changes are disabled in Demo Mode/);
+});

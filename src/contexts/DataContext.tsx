@@ -140,6 +140,11 @@ interface DataContextValue {
     license_number: string;
   }) => Hospital;
   setHospitalStatus: (hospitalId: string, status: 'active' | 'suspended', reason: string, actor: ActorInfo) => void;
+  updateHospitalProfile: (
+    hospitalId: string,
+    updates: Partial<Pick<Hospital, 'contact_phone' | 'contact_email' | 'bed_capacity' | 'icu_beds' | 'notes'>>,
+    actor: ActorInfo
+  ) => { ok: boolean; error?: string };
 
   // Notifications
   sendBroadcastNotification: (
@@ -1187,6 +1192,30 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     appendAudit(actor, status === 'active' ? 'HOSPITAL_ACTIVATE' : 'HOSPITAL_SUSPEND', 'hospital', h.code, h.status, status, reason, hospitalId);
   };
 
+  const updateHospitalProfile: DataContextValue['updateHospitalProfile'] = (hospitalId, updates, actor) => {
+    if (actor.role !== 'hospital_admin' && actor.role !== 'central_admin') {
+      return { ok: false, error: 'Only Hospital Administrators may edit official hospital details.' };
+    }
+    if (actor.role === 'hospital_admin' && actor.hospitalId !== hospitalId) {
+      return { ok: false, error: 'Cannot modify another hospital record.' };
+    }
+    const h = hospitals.find((x) => x.id === hospitalId);
+    if (!h) return { ok: false, error: 'Hospital not found.' };
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb.from('hospitals').update(updates).eq('id', hospitalId);
+        if (e) throw new Error(e.message);
+        appendAudit(actor, 'HOSPITAL_PROFILE_UPDATE', 'hospital', h.code, h.contact_email, JSON.stringify(updates), 'Hospital Administrator updated facility profile', hospitalId);
+      });
+      return { ok: true };
+    }
+
+    setHospitals((prev) => prev.map((x) => (x.id === hospitalId ? { ...x, ...updates } : x)));
+    appendAudit(actor, 'HOSPITAL_PROFILE_UPDATE', 'hospital', h.code, h.contact_email, JSON.stringify(updates), 'Hospital Administrator updated facility profile', hospitalId);
+    return { ok: true };
+  };
+
   const sendBroadcastNotification: DataContextValue['sendBroadcastNotification'] = (params, actor) => {
     pushNotification({
       title: params.title,
@@ -1264,6 +1293,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         approvePurchaseOrder,
         registerHospitalRequest,
         setHospitalStatus,
+        updateHospitalProfile,
         sendBroadcastNotification,
         markNotificationRead,
         acknowledgeNotification,

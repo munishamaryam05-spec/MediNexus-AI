@@ -3,6 +3,8 @@ import { Settings, Shield, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useData } from '@/contexts/DataContext';
 import { CriticalityBadge } from '@/components/StatusBadge';
+import { AdminSettingsHub } from '@/components/AdminSettingsHub';
+import { HospitalSettingsHub } from '@/components/HospitalSettingsHub';
 import { ClinicalCriticality } from '@/types';
 import { getRoleLabel } from '@/utils/formatters';
 
@@ -50,10 +52,12 @@ export const StaffManagementPage: React.FC = () => {
   );
 };
 
-export const SettingsCriticalityPage: React.FC<{ isAdminScope?: boolean }> = ({ isAdminScope = false }) => {
+export const MedicineCriticalityMatrix: React.FC<{
+  onSaved?: (message: string) => void;
+}> = ({ onSaved }) => {
   const { user } = useAuth();
   const { medicines, updateMedicineCriticality } = useData();
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [localSavedMsg, setLocalSavedMsg] = useState<string | null>(null);
 
   const actor = {
     id: user?.id ?? 'usr',
@@ -63,21 +67,10 @@ export const SettingsCriticalityPage: React.FC<{ isAdminScope?: boolean }> = ({ 
   };
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-xl font-bold text-[#142C49] flex items-center gap-2">
-          <Settings className="w-5 h-5 text-[#087F75]" />
-          {isAdminScope ? 'Network Settings & Medicine Criticality' : 'Hospital Settings & Medicine Criticality'}
-        </h2>
-        <p className="text-xs text-slate-500">
-          Configure clinical criticality classifications separately from stockout probability.
-        </p>
-      </div>
-
-      {savedMsg && (
-        <div className="p-3 rounded bg-[#EAF4F2] text-xs font-semibold text-[#087F75]">{savedMsg}</div>
+    <div className="space-y-4">
+      {!onSaved && localSavedMsg && (
+        <div className="p-3 rounded bg-[#EAF4F2] text-xs font-semibold text-[#087F75]">{localSavedMsg}</div>
       )}
-
       <div className="bg-white border border-slate-200 rounded-md shadow-card overflow-x-auto">
         <div className="px-4 py-3 border-b border-slate-200 font-bold text-sm text-[#142C49] flex items-center gap-2">
           <Shield className="w-4 h-4 text-[#142C49]" />
@@ -107,7 +100,9 @@ export const SettingsCriticalityPage: React.FC<{ isAdminScope?: boolean }> = ({ 
                     value={m.clinical_criticality}
                     onChange={(e) => {
                       updateMedicineCriticality(m.id, e.target.value as ClinicalCriticality, actor);
-                      setSavedMsg(`Updated clinical criticality for ${m.generic_name} and logged in Audit Trail.`);
+                      const msg = `Updated clinical criticality for ${m.generic_name} and logged in Audit Trail.`;
+                      if (onSaved) onSaved(msg);
+                      else setLocalSavedMsg(msg);
                     }}
                     className="px-2.5 py-1 border border-slate-300 rounded bg-white text-xs"
                   >
@@ -122,6 +117,51 @@ export const SettingsCriticalityPage: React.FC<{ isAdminScope?: boolean }> = ({ 
           </tbody>
         </table>
       </div>
+    </div>
+  );
+};
+
+export const HospitalMedicineCriticalityPage: React.FC = () => {
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="text-xl font-bold text-[#142C49] flex items-center gap-2">
+          <Shield className="w-5 h-5 text-[#087F75]" />
+          Medicine Criticality
+        </h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Manage the clinical importance and priority classification of medicines to support hospital inventory monitoring and shortage prioritisation.
+        </p>
+      </div>
+      <MedicineCriticalityMatrix />
+    </div>
+  );
+};
+
+export const SettingsCriticalityPage: React.FC<{ isAdminScope?: boolean }> = ({ isAdminScope = false }) => {
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  return (
+    <div className="space-y-5">
+      {isAdminScope ? (
+        <>
+          <div>
+            <h2 className="text-xl font-bold text-[#142C49] flex items-center gap-2">
+              <Settings className="w-5 h-5 text-[#087F75]" />
+              Network Settings &amp; Medicine Criticality
+            </h2>
+            <p className="text-xs text-slate-500">
+              Configure clinical criticality classifications separately from stockout probability.
+            </p>
+          </div>
+          {savedMsg && (
+            <div className="p-3 rounded bg-[#EAF4F2] text-xs font-semibold text-[#087F75]">{savedMsg}</div>
+          )}
+          <AdminSettingsHub criticalityMatrix={<MedicineCriticalityMatrix onSaved={setSavedMsg} />} />
+        </>
+      ) : (
+        <HospitalSettingsHub />
+      )}
     </div>
   );
 };
