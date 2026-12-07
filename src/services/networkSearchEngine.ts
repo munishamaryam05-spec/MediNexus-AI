@@ -32,6 +32,9 @@ export function findNetworkMedicineSources(
   for (const hospital of hospitals) {
     if (hospital.status !== 'active') continue;
     if (excludingHospitalId && hospital.id === excludingHospitalId) continue;
+    // Part D: Clinics without an authorized pharmacy or transfer participation cannot act as donor facilities
+    if (hospital.facility_type === 'clinic' && hospital.has_pharmacy === false) continue;
+    if (hospital.transfer_participation_enabled === false) continue;
 
     const hospBatches = batches.filter(
       (b) => b.hospital_id === hospital.id && b.medicine_id === medicineId

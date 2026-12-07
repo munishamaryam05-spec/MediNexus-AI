@@ -75,7 +75,7 @@ interface DataContextValue {
   expiryRisks: ExpiryRiskItem[];
 
   // Inventory actions
-  addMedicine: (med: Omit<Medicine, 'id'>, actor: ActorInfo) => Medicine;
+  addMedicine: (med: Omit<Medicine, 'id'>, actor: ActorInfo) => { ok: boolean; medicine?: Medicine; error?: string };
   editMedicine: (id: string, updates: Partial<Medicine>, actor: ActorInfo) => void;
   updateMedicineCriticality: (id: string, criticality: ClinicalCriticality, actor: ActorInfo) => void;
   receiveStock: (
@@ -87,10 +87,15 @@ interface DataContextValue {
       quantity: number;
       unitCost: number;
       expiryDate: string;
+      mfgDate?: string;
+      poReference?: string;
+      batchStatus?: 'active' | 'quarantined';
+      remarks?: string;
       reason: string;
     },
     actor: ActorInfo
-  ) => void;
+  ) => { ok: boolean; error?: string };
+  resetDemoInventory: () => void;
   recordStockIssue: (
     params: { batchId: string; quantity: number; reason: string; isConsumption?: boolean; department?: string },
     actor: ActorInfo
@@ -132,29 +137,73 @@ interface DataContextValue {
   ) => PurchaseOrder;
   approvePurchaseOrder: (poId: string, actor: ActorInfo) => void;
 
-  // Hospital governance
+  // Hospital & Clinic facility governance (Part D)
   registerHospitalRequest: (params: {
     name: string;
     code: string;
+    facility_type?: 'hospital' | 'clinic';
+    address?: string;
     city: string;
     state: string;
+    country?: string;
     region: string;
     bed_capacity: number;
     icu_beds: number;
     contact_email: string;
     contact_phone: string;
     license_number: string;
-  }) => Hospital;
-  setHospitalStatus: (hospitalId: string, status: 'active' | 'suspended', reason: string, actor: ActorInfo) => void;
+    admin_name?: string;
+    admin_email?: string;
+    admin_phone?: string;
+    hospital_type?: string;
+    available_departments?: string[];
+    has_pharmacy?: boolean;
+    clinic_category?: string;
+    consultation_facilities?: string;
+    available_services?: string[];
+    notes?: string;
+  }) => { ok: boolean; hospital?: Hospital; error?: string };
+  setHospitalStatus: (
+    hospitalId: string,
+    status: Hospital['status'],
+    reason: string,
+    actor: ActorInfo
+  ) => void;
   updateHospitalProfile: (
     hospitalId: string,
-    updates: Partial<Pick<Hospital, 'contact_phone' | 'contact_email' | 'bed_capacity' | 'icu_beds' | 'notes'>>,
+    updates: Partial<
+      Pick<
+        Hospital,
+        | 'contact_phone'
+        | 'contact_email'
+        | 'bed_capacity'
+        | 'icu_beds'
+        | 'notes'
+        | 'address'
+        | 'has_pharmacy'
+        | 'shared_inventory_enabled'
+        | 'transfer_participation_enabled'
+        | 'notification_preferences'
+      >
+    >,
+    actor: ActorInfo
+  ) => { ok: boolean; error?: string };
+  assignFacilityAdmin: (
+    facilityId: string,
+    params: { adminName: string; adminEmail: string; adminPhone?: string; active?: boolean },
     actor: ActorInfo
   ) => { ok: boolean; error?: string };
 
   // Notifications
   sendBroadcastNotification: (
-    params: { title: string; message: string; priority: AppNotification['priority']; targetHospitalId: string | null },
+    params: {
+      title: string;
+      message: string;
+      priority: AppNotification['priority'];
+      targetHospitalId: string | null;
+      targetHospitalIds?: string[];
+      targetFacilityType?: 'all' | 'hospital' | 'clinic';
+    },
     actor: ActorInfo
   ) => void;
   markNotificationRead: (id: string) => void;
@@ -164,18 +213,56 @@ interface DataContextValue {
 const DataContext = createContext<DataContextValue | undefined>(undefined);
 
 const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+const DEMO_INVENTORY_KEY = 'medinexus_demo_inventory_v1';
+const DEMO_FACILITIES_KEY = 'medinexus_demo_facilities_v1';
+
+function loadDemoFacilities(): Hospital[] | null {
+  try {
+    const raw = localStorage.getItem(DEMO_FACILITIES_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadDemoInventory(): {
+  medicines?: Medicine[];
+  batches?: MedicineBatch[];
+  movements?: StockMovement[];
+  consumptionRecords?: ConsumptionRecord[];
+} | null {
+  try {
+    const raw = localStorage.getItem(DEMO_INVENTORY_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const isLive = DATA_MODE === 'supabase' && Boolean(supabase);
+  const savedDemo = !isLive ? loadDemoInventory() : null;
+  const savedFacilities = !isLive ? loadDemoFacilities() : null;
 
   const [loading, setLoading] = useState<boolean>(isLive);
   const [error, setError] = useState<string | null>(null);
 
-  const [hospitals, setHospitals] = useState<Hospital[]>(isLive ? [] : SEED_HOSPITALS);
-  const [medicines, setMedicines] = useState<Medicine[]>(isLive ? [] : SEED_MEDICINES);
-  const [batches, setBatches] = useState<MedicineBatch[]>(isLive ? [] : SEED_BATCHES);
-  const [movements, setMovements] = useState<StockMovement[]>(isLive ? [] : SEED_MOVEMENTS);
-  const [consumptionRecords, setConsumptionRecords] = useState<ConsumptionRecord[]>(isLive ? [] : SEED_CONSUMPTION);
+  const [hospitals, setHospitals] = useState<Hospital[]>(
+    isLive ? [] : savedFacilities ?? SEED_HOSPITALS
+  );
+  const [medicines, setMedicines] = useState<Medicine[]>(
+    isLive ? [] : savedDemo?.medicines ?? SEED_MEDICINES
+  );
+  const [batches, setBatches] = useState<MedicineBatch[]>(
+    isLive ? [] : savedDemo?.batches ?? SEED_BATCHES
+  );
+  const [movements, setMovements] = useState<StockMovement[]>(
+    isLive ? [] : savedDemo?.movements ?? SEED_MOVEMENTS
+  );
+  const [consumptionRecords, setConsumptionRecords] = useState<ConsumptionRecord[]>(
+    isLive ? [] : savedDemo?.consumptionRecords ?? SEED_CONSUMPTION
+  );
   const [suppliers, setSuppliers] = useState<Supplier[]>(isLive ? [] : SEED_SUPPLIERS);
   const [supplierMedicines, setSupplierMedicines] = useState<SupplierMedicine[]>(isLive ? [] : SEED_SUPPLIER_MEDICINES);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(isLive ? [] : SEED_PURCHASE_ORDERS);
@@ -215,6 +302,28 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void refreshData();
     }
   }, [isLive, refreshData]);
+
+  useEffect(() => {
+    if (isLive) return;
+    try {
+      localStorage.setItem(
+        DEMO_INVENTORY_KEY,
+        JSON.stringify({ medicines, batches, movements, consumptionRecords })
+      );
+      localStorage.setItem(DEMO_FACILITIES_KEY, JSON.stringify(hospitals));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [isLive, medicines, batches, movements, consumptionRecords, hospitals]);
+
+  const resetDemoInventory = () => {
+    if (isLive) return;
+    localStorage.removeItem(DEMO_INVENTORY_KEY);
+    setMedicines(SEED_MEDICINES);
+    setBatches(SEED_BATCHES);
+    setMovements(SEED_MOVEMENTS);
+    setConsumptionRecords(SEED_CONSUMPTION);
+  };
 
   useSupabaseRealtime(() => {
     void refreshData();
@@ -334,7 +443,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [batches, hospitals, medicines]
   );
 
-  const addMedicine = (med: Omit<Medicine, 'id'>, actor: ActorInfo): Medicine => {
+  const addMedicine: DataContextValue['addMedicine'] = (med, actor) => {
+    const duplicate = medicines.find(
+      (m) =>
+        m.sku.trim().toLowerCase() === med.sku.trim().toLowerCase() ||
+        (m.generic_name.trim().toLowerCase() === med.generic_name.trim().toLowerCase() &&
+          m.strength.trim().toLowerCase() === med.strength.trim().toLowerCase() &&
+          m.dosage_form.trim().toLowerCase() === med.dosage_form.trim().toLowerCase())
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Duplicate medicine detected: ${duplicate.generic_name} ${duplicate.strength} (${duplicate.dosage_form}) already exists (${duplicate.sku}).`,
+      };
+    }
+
     const created: Medicine = { ...med, id: uid('med') };
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
@@ -353,12 +476,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (e) throw new Error(e.message);
         appendAudit(actor, 'MEDICINE_CREATE', 'medicine', med.sku, 'none', `${med.generic_name} ${med.strength}`, 'Added new medicine to master catalog');
       });
-      return created;
+      return { ok: true, medicine: created };
     }
 
     setMedicines((prev) => [created, ...prev]);
     appendAudit(actor, 'MEDICINE_CREATE', 'medicine', created.id, 'none', `${created.generic_name} ${created.strength}`, 'Added new medicine to master catalog');
-    return created;
+    return { ok: true, medicine: created };
   };
 
   const editMedicine = (id: string, updates: Partial<Medicine>, actor: ActorInfo) => {
@@ -397,8 +520,39 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const receiveStock: DataContextValue['receiveStock'] = (params, actor) => {
+    if (actor.role === 'procurement_officer') {
+      return { ok: false, error: 'Procurement Officers cannot mutate physical batch stock.' };
+    }
+    if (actor.role !== 'central_admin' && actor.hospitalId !== params.hospitalId) {
+      return { ok: false, error: 'Cross-facility stock receipt is blocked.' };
+    }
     const nowIso = new Date().toISOString();
     const todayIso = nowIso.split('T')[0];
+
+    if (!params.batchNumber.trim()) {
+      return { ok: false, error: 'Batch or lot number is required.' };
+    }
+    if (params.quantity <= 0) {
+      return { ok: false, error: 'Received quantity must be greater than zero.' };
+    }
+    if (!params.expiryDate || params.expiryDate <= todayIso) {
+      return { ok: false, error: 'Cannot receive an already-expired batch. Expiry date must be in the future.' };
+    }
+    const dupBatch = batches.find(
+      (b) =>
+        b.hospital_id === params.hospitalId &&
+        b.medicine_id === params.medicineId &&
+        b.batch_number.trim().toLowerCase() === params.batchNumber.trim().toLowerCase()
+    );
+    if (dupBatch) {
+      return {
+        ok: false,
+        error: `Batch ${params.batchNumber} already exists for this medicine in your hospital.`,
+      };
+    }
+
+    const med = medicines.find((m) => m.id === params.medicineId);
+    const isQuarantined = params.batchStatus === 'quarantined';
 
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
@@ -407,9 +561,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .insert({
             hospital_id: params.hospitalId,
             medicine_id: params.medicineId,
-            batch_number: params.batchNumber,
+            batch_number: params.batchNumber.trim(),
             supplier_id: params.supplierId,
             quantity_on_hand: params.quantity,
+            quantity_quarantined: isQuarantined ? params.quantity : 0,
             unit_cost: params.unitCost,
             expiry_date: params.expiryDate,
             received_date: todayIso,
@@ -427,29 +582,34 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           previous_qty: 0,
           new_qty: params.quantity,
           reason: params.reason,
+          reference_id: params.poReference ?? null,
           performed_by: actor.id,
         });
         appendAudit(actor, 'STOCK_RECEIVE', 'medicine_batch', params.batchNumber, '0', String(params.quantity), params.reason, params.hospitalId);
       });
-      return;
+      return { ok: true };
     }
 
     const newBatch: MedicineBatch = {
       id: uid('bat'),
       hospital_id: params.hospitalId,
       medicine_id: params.medicineId,
-      batch_number: params.batchNumber,
+      batch_number: params.batchNumber.trim(),
       supplier_id: params.supplierId,
       quantity_on_hand: params.quantity,
       quantity_reserved: 0,
       quantity_damaged: 0,
-      quantity_quarantined: 0,
+      quantity_quarantined: isQuarantined ? params.quantity : 0,
       unit_cost: params.unitCost,
       expiry_date: params.expiryDate,
       received_date: todayIso,
-      reorder_point: 120,
-      safety_stock: 70,
-      min_stock_level: 90,
+      mfg_date: params.mfgDate,
+      po_reference: params.poReference,
+      batch_status: isQuarantined ? 'quarantined' : 'active',
+      remarks: params.remarks,
+      reorder_point: med?.default_reorder_point ?? 120,
+      safety_stock: med?.default_safety_stock ?? 70,
+      min_stock_level: med?.default_min_stock ?? 90,
       max_stock_level: 700,
       supplier_lead_time_days: 4,
       last_updated_at: nowIso,
@@ -466,18 +626,29 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         previous_qty: 0,
         new_qty: params.quantity,
         reason: params.reason,
+        reference_id: params.poReference,
         performed_by: actor.id,
         performed_by_name: actor.name,
         created_at: nowIso,
       },
       ...prev,
     ]);
-    appendAudit(actor, 'STOCK_RECEIVE', 'medicine_batch', newBatch.id, '0', String(params.quantity), params.reason, params.hospitalId);
+    appendAudit(actor, 'STOCK_RECEIVE', 'medicine_batch', newBatch.batch_number, '0', String(params.quantity), params.reason, params.hospitalId);
+    return { ok: true };
   };
 
   const recordStockIssue: DataContextValue['recordStockIssue'] = (params, actor) => {
+    if (actor.role === 'procurement_officer') {
+      return { ok: false, error: 'Procurement Officers cannot issue or dispense stock.' };
+    }
     const batch = batches.find((b) => b.id === params.batchId);
     if (!batch) return { ok: false, error: 'Batch not found.' };
+    if (actor.role !== 'central_admin' && actor.hospitalId !== batch.hospital_id) {
+      return { ok: false, error: 'Cross-facility stock issue is blocked.' };
+    }
+    if (batch.recall_status === 'recalled' || batch.recall_status === 'under_investigation') {
+      return { ok: false, error: 'Cannot issue batch under recall or investigation.' };
+    }
     const available = batch.quantity_on_hand - batch.quantity_reserved - batch.quantity_damaged - batch.quantity_quarantined;
     if (params.quantity <= 0 || params.quantity > available) {
       return { ok: false, error: `Insufficient available batch stock (${available} available).` };
@@ -1142,8 +1313,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const approvePurchaseOrder = (poId: string, actor: ActorInfo) => {
+    if (actor.role !== 'central_admin' && actor.role !== 'hospital_admin' && actor.role !== 'procurement_officer') return;
     const po = purchaseOrders.find((p) => p.id === poId);
     if (!po) return;
+    if (actor.role !== 'central_admin' && actor.hospitalId !== po.hospital_id) return;
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
         const { error: e } = await sb
@@ -1162,52 +1335,186 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const registerHospitalRequest: DataContextValue['registerHospitalRequest'] = (params) => {
+    const facilityType = params.facility_type ?? 'hospital';
+    if (!params.name.trim() || !params.code.trim() || !params.license_number.trim() || !params.contact_email.trim() || !params.city.trim() || !params.state.trim()) {
+      return { ok: false, error: 'Please complete all mandatory facility details.' };
+    }
+    if (facilityType === 'hospital' && params.bed_capacity <= 0) {
+      return { ok: false, error: 'Hospital bed capacity must be greater than zero.' };
+    }
+    if (facilityType === 'clinic' && !params.clinic_category?.trim()) {
+      return { ok: false, error: 'Clinic category or speciality is required for clinic registration.' };
+    }
+
+    const dup = hospitals.find(
+      (h) =>
+        h.code.trim().toLowerCase() === params.code.trim().toLowerCase() ||
+        h.license_number.trim().toLowerCase() === params.license_number.trim().toLowerCase() ||
+        h.name.trim().toLowerCase() === params.name.trim().toLowerCase()
+    );
+    if (dup) {
+      return {
+        ok: false,
+        error: `Duplicate registration blocked: "${dup.name}" (${dup.code}, License ${dup.license_number}) is already registered.`,
+      };
+    }
+
+    const hasPharmacy = params.has_pharmacy ?? (facilityType === 'hospital');
     const hosp: Hospital = {
-      id: uid('hosp'),
+      id: uid(facilityType === 'clinic' ? 'clinic' : 'hosp'),
       ...params,
+      facility_type: facilityType,
+      application_id: `APP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+      bed_capacity: facilityType === 'clinic' ? 0 : params.bed_capacity,
+      icu_beds: facilityType === 'clinic' ? 0 : params.icu_beds,
+      has_pharmacy: hasPharmacy,
+      shared_inventory_enabled: hasPharmacy,
+      transfer_participation_enabled: hasPharmacy,
+      is_demo_record: !isLive,
       status: 'pending',
       participating_since: new Date().toISOString().split('T')[0],
       last_sync_at: new Date().toISOString(),
-      notes: 'Submitted via public hospital onboarding request.',
+      notes: params.notes?.trim() || `Submitted via ${facilityType} network onboarding request.`,
     };
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
         const { error: e } = await sb.from('hospitals').insert({
-          ...params,
+          code: hosp.code,
+          name: hosp.name,
+          city: hosp.city,
+          state: hosp.state,
+          region: hosp.region,
+          bed_capacity: hosp.bed_capacity,
+          icu_beds: hosp.icu_beds,
+          contact_email: hosp.contact_email,
+          contact_phone: hosp.contact_phone,
+          license_number: hosp.license_number,
           status: 'pending',
           notes: hosp.notes,
         });
         if (e) throw new Error(e.message);
       });
-      return hosp;
+      return { ok: true, hospital: hosp };
     }
 
     setHospitals((prev) => [hosp, ...prev]);
     pushNotification({
-      title: `New Hospital Registration: ${hosp.name}`,
-      message: `${hosp.name} (${hosp.city}) requested network onboarding. License: ${hosp.license_number}.`,
+      title: `New ${facilityType === 'clinic' ? 'Clinic' : 'Hospital'} Registration: ${hosp.name}`,
+      message: `${hosp.name} (${hosp.city}) requested network onboarding (${hosp.application_id}). License: ${hosp.license_number}.`,
       category: 'system',
       priority: 'medium',
       target_hospital_id: null,
       target_role: 'central_admin',
       created_by: 'Onboarding Portal',
     });
-    return hosp;
+    return { ok: true, hospital: hosp };
   };
 
   const setHospitalStatus: DataContextValue['setHospitalStatus'] = (hospitalId, status, reason, actor) => {
+    if (actor.role !== 'central_admin') return;
     const h = hospitals.find((x) => x.id === hospitalId);
     if (!h) return;
+    const actionName =
+      status === 'active' || status === 'approved'
+        ? 'FACILITY_APPROVE_ACTIVATE'
+        : status === 'rejected'
+        ? 'FACILITY_REJECT'
+        : status === 'info_required'
+        ? 'FACILITY_INFO_REQUEST'
+        : status === 'under_review'
+        ? 'FACILITY_UNDER_REVIEW'
+        : 'FACILITY_SUSPEND';
     if (isLive && supabase) {
+      const dbStatus = status === 'active' || status === 'suspended' || status === 'pending' ? status : 'pending';
       runLiveTask(async (sb) => {
-        const { error: e } = await sb.from('hospitals').update({ status }).eq('id', hospitalId);
+        const { error: e } = await sb.from('hospitals').update({ status: dbStatus }).eq('id', hospitalId);
         if (e) throw new Error(e.message);
-        appendAudit(actor, status === 'active' ? 'HOSPITAL_ACTIVATE' : 'HOSPITAL_SUSPEND', 'hospital', h.code, h.status, status, reason, hospitalId);
+        appendAudit(actor, actionName, 'hospital', h.code, h.status, status, reason, hospitalId);
       });
       return;
     }
-    setHospitals((prev) => prev.map((x) => (x.id === hospitalId ? { ...x, status } : x)));
-    appendAudit(actor, status === 'active' ? 'HOSPITAL_ACTIVATE' : 'HOSPITAL_SUSPEND', 'hospital', h.code, h.status, status, reason, hospitalId);
+    setHospitals((prev) =>
+      prev.map((x) => (x.id === hospitalId ? { ...x, status, status_remarks: reason } : x))
+    );
+    pushNotification({
+      title: `Facility Status Updated: ${h.name}`,
+      message: `${h.name} status changed from ${h.status.toUpperCase()} to ${status.toUpperCase()}. Remarks: ${reason}`,
+      category: 'system',
+      priority: status === 'suspended' || status === 'rejected' ? 'high' : 'medium',
+      target_hospital_id: hospitalId,
+      target_role: 'hospital_admin',
+      created_by: actor.name,
+    });
+    appendAudit(actor, actionName, 'hospital', h.code, h.status, status, reason, hospitalId);
+  };
+
+  const assignFacilityAdmin: DataContextValue['assignFacilityAdmin'] = (facilityId, params, actor) => {
+    if (actor.role !== 'central_admin') {
+      return { ok: false, error: 'Only Central Network Administrators may assign or revoke facility administrators.' };
+    }
+    const facility = hospitals.find((x) => x.id === facilityId);
+    if (!facility) return { ok: false, error: 'Facility not found.' };
+    if (!params.adminName.trim() || !params.adminEmail.trim()) {
+      return { ok: false, error: 'Administrator name and email are required.' };
+    }
+
+    // Never reassign or alter the 5 preserved demo hospital accounts when assigning to another facility
+    const existingProfile = profiles.find(
+      (p) => p.email.toLowerCase() === params.adminEmail.trim().toLowerCase()
+    );
+    if (existingProfile && existingProfile.hospital_id && existingProfile.hospital_id !== facilityId) {
+      return {
+        ok: false,
+        error: `${existingProfile.full_name} is already assigned to another facility and cannot be automatically reassigned.`,
+      };
+    }
+
+    const isActive = params.active ?? true;
+    setHospitals((prev) =>
+      prev.map((x) =>
+        x.id === facilityId
+          ? {
+              ...x,
+              admin_name: params.adminName.trim(),
+              admin_email: params.adminEmail.trim(),
+              admin_phone: params.adminPhone?.trim() || x.admin_phone,
+            }
+          : x
+      )
+    );
+
+    if (existingProfile) {
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.id === existingProfile.id ? { ...p, is_active: isActive, full_name: params.adminName.trim() } : p
+        )
+      );
+    } else {
+      const newProfile: Profile = {
+        id: uid('usr-fac'),
+        email: params.adminEmail.trim(),
+        full_name: params.adminName.trim(),
+        role: 'hospital_admin', // Strictly facility-scoped; never central_admin
+        hospital_id: facilityId,
+        phone: params.adminPhone?.trim(),
+        department: facility.facility_type === 'clinic' ? 'Clinic Administration' : 'Hospital Administration',
+        is_active: isActive,
+        created_at: new Date().toISOString(),
+      };
+      setProfiles((prev) => [...prev, newProfile]);
+    }
+
+    appendAudit(
+      actor,
+      isActive ? 'FACILITY_ADMIN_ASSIGN' : 'FACILITY_ADMIN_REVOKE',
+      'hospital',
+      facility.code,
+      facility.admin_email ?? 'unassigned',
+      `${params.adminEmail.trim()} (${isActive ? 'active' : 'revoked'})`,
+      isActive ? 'Assigned facility-scoped administrator' : 'Revoked facility administrator access',
+      facilityId
+    );
+    return { ok: true };
   };
 
   const updateHospitalProfile: DataContextValue['updateHospitalProfile'] = (hospitalId, updates, actor) => {
@@ -1290,6 +1597,44 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
 
   const sendBroadcastNotification: DataContextValue['sendBroadcastNotification'] = (params, actor) => {
+    const targetIds =
+      params.targetHospitalIds && params.targetHospitalIds.length > 0
+        ? params.targetHospitalIds
+        : params.targetFacilityType && params.targetFacilityType !== 'all'
+        ? hospitals
+            .filter(
+              (h) =>
+                h.status === 'active' &&
+                (h.facility_type ?? 'hospital') === params.targetFacilityType
+            )
+            .map((h) => h.id)
+        : null;
+
+    if (targetIds && targetIds.length > 0) {
+      for (const hid of targetIds) {
+        pushNotification({
+          title: params.title,
+          message: params.message,
+          category: 'broadcast',
+          priority: params.priority,
+          target_hospital_id: hid,
+          target_role: 'all',
+          created_by: actor.name,
+        });
+      }
+      appendAudit(
+        actor,
+        'NOTIFICATION_BROADCAST',
+        'notification',
+        targetIds.join(','),
+        'none',
+        params.title,
+        `Targeted administrator broadcast to ${targetIds.length} facility(ies)`,
+        null
+      );
+      return;
+    }
+
     pushNotification({
       title: params.title,
       message: params.message,
@@ -1299,7 +1644,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       target_role: 'all',
       created_by: actor.name,
     });
-    appendAudit(actor, 'NOTIFICATION_BROADCAST', 'notification', params.targetHospitalId ?? 'NETWORK_ALL', 'none', params.title, 'Manual administrator broadcast', params.targetHospitalId);
+    appendAudit(
+      actor,
+      'NOTIFICATION_BROADCAST',
+      'notification',
+      params.targetHospitalId ?? 'NETWORK_ALL',
+      'none',
+      params.title,
+      'Manual administrator broadcast',
+      params.targetHospitalId
+    );
   };
 
   const markNotificationRead = (id: string) => {
@@ -1356,6 +1710,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         recordStockIssue,
         adjustStock,
         setBatchRecallStatus,
+        resetDemoInventory,
         createTransferRequest,
         approveTransferBySource,
         rejectTransferBySource,
@@ -1368,6 +1723,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         registerHospitalRequest,
         setHospitalStatus,
         updateHospitalProfile,
+        assignFacilityAdmin,
         sendBroadcastNotification,
         markNotificationRead,
         acknowledgeNotification,

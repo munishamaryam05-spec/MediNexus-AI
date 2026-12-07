@@ -14,6 +14,7 @@ import { MedicineInventoryPage } from '@/pages/hospital/MedicineInventoryPage';
 import { StockoutIntelligencePage } from '@/pages/hospital/StockoutIntelligencePage';
 import { ExpiryManagementPage } from '@/pages/shared/ExpiryManagementPage';
 import { DemandForecastingPage } from '@/pages/shared/DemandForecastingPage';
+import { ConsumptionAnalyticsPage } from '@/pages/shared/ConsumptionAnalyticsPage';
 import { TransfersWorkflowPage } from '@/pages/shared/TransfersWorkflowPage';
 import { ProcurementSuppliersPage } from '@/pages/shared/ProcurementSuppliersPage';
 import { AiAssistantPage } from '@/pages/shared/AiAssistantPage';
@@ -29,6 +30,7 @@ import {
   SimulationLabPage,
 } from '@/pages/admin/SimulationPerformanceReportsPage';
 import { UserRole } from '@/types';
+import { HOSPITAL_ROUTE_PERMISSIONS } from '@/utils/permissions';
 
 const HOSPITAL_ROLES: UserRole[] = [
   'hospital_admin',
@@ -59,23 +61,23 @@ export const App: React.FC = () => {
               }
             >
               <Route index element={<Navigate to="overview" replace />} />
-              <Route path="overview" element={<HospitalOverviewPage />} />
-              <Route path="inventory" element={<MedicineInventoryPage />} />
-              <Route path="stockout" element={<StockoutIntelligencePage />} />
-              <Route path="expiry" element={<ExpiryManagementPage />} />
-              <Route path="forecasting" element={<DemandForecastingPage mode="forecast" />} />
-              <Route path="consumption" element={<DemandForecastingPage mode="consumption" />} />
-              <Route path="requests" element={<TransfersWorkflowPage mode="requests" />} />
-              <Route path="transfers-in" element={<TransfersWorkflowPage mode="incoming" />} />
-              <Route path="transfers-out" element={<TransfersWorkflowPage mode="outgoing" />} />
-              <Route path="procurement" element={<ProcurementSuppliersPage tab="procurement" />} />
-              <Route path="suppliers" element={<ProcurementSuppliersPage tab="suppliers" />} />
-              <Route path="ai-assistant" element={<AiAssistantPage mode="hospital" />} />
-              <Route path="notifications" element={<NotificationsPage />} />
-              <Route path="activity" element={<AuditDataQualityPage />} />
-              <Route path="staff" element={<StaffManagementPage />} />
-              <Route path="medicine-criticality" element={<HospitalMedicineCriticalityPage />} />
-              <Route path="settings" element={<SettingsCriticalityPage />} />
+              <Route path="overview" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/overview']}><HospitalOverviewPage /></ProtectedRoute>} />
+              <Route path="inventory" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/inventory']}><MedicineInventoryPage /></ProtectedRoute>} />
+              <Route path="stockout" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/stockout']}><StockoutIntelligencePage /></ProtectedRoute>} />
+              <Route path="expiry" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/expiry']}><ExpiryManagementPage /></ProtectedRoute>} />
+              <Route path="forecasting" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/forecasting']}><DemandForecastingPage /></ProtectedRoute>} />
+              <Route path="consumption" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/consumption']}><ConsumptionAnalyticsPage /></ProtectedRoute>} />
+              <Route path="requests" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/requests']}><TransfersWorkflowPage mode="requests" /></ProtectedRoute>} />
+              <Route path="transfers-in" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/transfers-in']}><TransfersWorkflowPage mode="incoming" /></ProtectedRoute>} />
+              <Route path="transfers-out" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/transfers-out']}><TransfersWorkflowPage mode="outgoing" /></ProtectedRoute>} />
+              <Route path="procurement" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/procurement']}><ProcurementSuppliersPage tab="procurement" /></ProtectedRoute>} />
+              <Route path="suppliers" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/suppliers']}><ProcurementSuppliersPage tab="suppliers" /></ProtectedRoute>} />
+              <Route path="ai-assistant" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/ai-assistant']}><AiAssistantPage mode="hospital" /></ProtectedRoute>} />
+              <Route path="notifications" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/notifications']}><NotificationsPage /></ProtectedRoute>} />
+              <Route path="activity" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/activity']}><AuditDataQualityPage /></ProtectedRoute>} />
+              <Route path="staff" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/staff']}><StaffManagementPage /></ProtectedRoute>} />
+              <Route path="medicine-criticality" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/medicine-criticality']}><HospitalMedicineCriticalityPage /></ProtectedRoute>} />
+              <Route path="settings" element={<ProtectedRoute allowedRoles={HOSPITAL_ROUTE_PERMISSIONS['/hospital/settings']}><SettingsCriticalityPage /></ProtectedRoute>} />
             </Route>
 
             {/* Central Network Administrator Workspace (18 Sidebar Routes) */}
@@ -94,7 +96,7 @@ export const App: React.FC = () => {
               <Route path="inventory" element={<GlobalInventoryPage />} />
               <Route path="stockout" element={<StockoutIntelligencePage isAdminScope />} />
               <Route path="expiry" element={<ExpiryManagementPage isAdminScope />} />
-              <Route path="forecasting" element={<DemandForecastingPage isAdminScope mode="forecast" />} />
+              <Route path="forecasting" element={<DemandForecastingPage isAdminScope />} />
               <Route path="redistribution" element={<TransfersWorkflowPage mode="admin_redistribution" />} />
               <Route path="approvals" element={<TransfersWorkflowPage mode="admin_approvals" />} />
               <Route path="procurement" element={<ProcurementSuppliersPage isAdminScope tab="procurement" />} />

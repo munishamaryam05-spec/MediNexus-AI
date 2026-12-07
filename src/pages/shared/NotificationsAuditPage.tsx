@@ -21,6 +21,7 @@ export const NotificationsPage: React.FC<{ isAdminScope?: boolean; showBroadcast
   const [message, setMessage] = useState('');
   const [priority, setPriority] = useState<'critical' | 'high' | 'medium' | 'low'>('high');
   const [targetHospitalId, setTargetHospitalId] = useState<string>('ALL');
+  const [selectedFacilityIds, setSelectedFacilityIds] = useState<string[]>([]);
   const [sentBanner, setSentBanner] = useState(false);
 
   const actor = {
@@ -44,12 +45,26 @@ export const NotificationsPage: React.FC<{ isAdminScope?: boolean; showBroadcast
         title,
         message,
         priority,
-        targetHospitalId: targetHospitalId === 'ALL' ? null : targetHospitalId,
+        targetHospitalId:
+          targetHospitalId === 'ALL' ||
+          targetHospitalId === 'HOSPITALS_ONLY' ||
+          targetHospitalId === 'CLINICS_ONLY' ||
+          targetHospitalId === 'SELECTED'
+            ? null
+            : targetHospitalId,
+        targetFacilityType:
+          targetHospitalId === 'HOSPITALS_ONLY'
+            ? 'hospital'
+            : targetHospitalId === 'CLINICS_ONLY'
+            ? 'clinic'
+            : 'all',
+        targetHospitalIds: targetHospitalId === 'SELECTED' ? selectedFacilityIds : undefined,
       },
       actor
     );
     setTitle('');
     setMessage('');
+    setSelectedFacilityIds([]);
     setSentBanner(true);
   };
 
@@ -83,15 +98,38 @@ export const NotificationsPage: React.FC<{ isAdminScope?: boolean; showBroadcast
                 onChange={(e) => setTargetHospitalId(e.target.value)}
                 className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white text-xs"
               >
-                <option value="ALL">Entire Hospital Network</option>
+                <option value="ALL">All Participating Facilities</option>
+                <option value="HOSPITALS_ONLY">Hospitals Only</option>
+                <option value="CLINICS_ONLY">Clinics Only</option>
+                <option value="SELECTED">Selected Facilities (Multi-Select)</option>
                 {hospitals
                   .filter((h) => h.status === 'active')
                   .map((h) => (
                     <option key={h.id} value={h.id}>
-                      {h.name}
+                      {h.name} ({h.facility_type === 'clinic' ? 'Clinic' : 'Hospital'})
                     </option>
                   ))}
               </select>
+              {targetHospitalId === 'SELECTED' && (
+                <div className="mt-2 p-2 border border-slate-200 rounded bg-slate-50 max-h-28 overflow-y-auto space-y-1">
+                  {hospitals
+                    .filter((h) => h.status === 'active')
+                    .map((h) => (
+                      <label key={h.id} className="flex items-center gap-2 text-[11px] text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={selectedFacilityIds.includes(h.id)}
+                          onChange={(e) =>
+                            setSelectedFacilityIds((prev) =>
+                              e.target.checked ? [...prev, h.id] : prev.filter((x) => x !== h.id)
+                            )
+                          }
+                        />
+                        <span>{h.name} ({h.facility_type === 'clinic' ? 'Clinic' : 'Hospital'})</span>
+                      </label>
+                    ))}
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Priority</label>

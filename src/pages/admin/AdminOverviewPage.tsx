@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useData } from '@/contexts/DataContext';
+import { DATA_MODE } from '@/integrations/supabase/client';
 import { KpiCard } from '@/components/KpiCard';
 import { RiskBadge, TransferStatusBadge } from '@/components/StatusBadge';
 import { formatNumber } from '@/utils/formatters';
@@ -21,6 +22,25 @@ export const AdminOverviewPage: React.FC = () => {
   const navigate = useNavigate();
 
   const activeHospitals = hospitals.filter((h) => h.status === 'active');
+  const hospitalFacilities = hospitals.filter((h) => (h.facility_type ?? 'hospital') === 'hospital');
+  const clinicFacilities = hospitals.filter((h) => h.facility_type === 'clinic');
+  const pendingApplications = hospitals.filter((h) => ['pending', 'under_review', 'info_required'].includes(h.status));
+  const suspendedFacilities = hospitals.filter((h) => h.status === 'suspended');
+
+  const facilityBreakdownData = [
+    {
+      type: 'Hospitals',
+      active: hospitalFacilities.filter((h) => h.status === 'active').length,
+      pending: hospitalFacilities.filter((h) => ['pending', 'under_review', 'info_required'].includes(h.status)).length,
+      suspended: hospitalFacilities.filter((h) => h.status === 'suspended').length,
+    },
+    {
+      type: 'Clinics',
+      active: clinicFacilities.filter((h) => h.status === 'active').length,
+      pending: clinicFacilities.filter((h) => ['pending', 'under_review', 'info_required'].includes(h.status)).length,
+      suspended: clinicFacilities.filter((h) => h.status === 'suspended').length,
+    },
+  ];
   const totalNetworkStock = predictions.reduce((s, p) => s + p.available_stock, 0);
   const criticalPredictions = predictions.filter((p) => p.risk_level === 'critical');
   const hospitalsWithCritical = new Set(criticalPredictions.map((p) => p.hospital_id)).size;
@@ -67,9 +87,9 @@ export const AdminOverviewPage: React.FC = () => {
       {/* KPI Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          label="Registered / Active Hospitals"
-          value={`${hospitals.length} / ${activeHospitals.length}`}
-          subtext={`${hospitals.filter((h) => h.status === 'pending').length} pending approval`}
+          label="Participating Facilities"
+          value={`${hospitalFacilities.length} Hospitals / ${clinicFacilities.length} Clinics`}
+          subtext={`${activeHospitals.length} active • ${pendingApplications.length} pending • ${suspendedFacilities.length} suspended${DATA_MODE !== 'supabase' ? ' (DEMO)' : ''}`}
           icon={Building2}
           tone="navy"
           onClick={() => navigate('/admin/hospitals')}
@@ -98,6 +118,46 @@ export const AdminOverviewPage: React.FC = () => {
           tone="amber"
           onClick={() => navigate('/admin/redistribution')}
         />
+      </div>
+
+      {/* Facility-Type Participation Breakdown */}
+      <div className="bg-white border border-slate-200 rounded-md p-5 shadow-card grid lg:grid-cols-12 gap-5 items-center">
+        <div className="lg:col-span-5 space-y-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-[#142C49]">Facility-Type Participation Breakdown</h3>
+            {DATA_MODE !== 'supabase' && (
+              <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-700">
+                DEMO DATA
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">
+            Hospitals and clinics are tracked separately based on authorized facility records.
+          </p>
+          <div className="grid grid-cols-2 gap-2 text-xs pt-1">
+            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
+              <div className="text-[11px] text-slate-500">Total Hospitals</div>
+              <div className="text-base font-bold font-mono text-[#142C49]">{hospitalFacilities.length}</div>
+            </div>
+            <div className="p-2.5 rounded bg-slate-50 border border-slate-200">
+              <div className="text-[11px] text-slate-500">Total Clinics</div>
+              <div className="text-base font-bold font-mono text-[#087F75]">{clinicFacilities.length}</div>
+            </div>
+          </div>
+        </div>
+        <div className="lg:col-span-7 h-44">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={facilityBreakdownData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+              <XAxis dataKey="type" tick={{ fontSize: 11, fill: '#475569' }} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
+              <Tooltip />
+              <Bar dataKey="active" name="Active" fill="#087F75" />
+              <Bar dataKey="pending" name="Pending" fill="#D97736" />
+              <Bar dataKey="suspended" name="Suspended" fill="#D84F54" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       </div>
 
       {/* Charts & Critical Alerts */}

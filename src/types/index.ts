@@ -5,7 +5,16 @@ export type UserRole =
   | 'inventory_manager'
   | 'procurement_officer';
 
-export type HospitalStatus = 'pending' | 'active' | 'suspended';
+export type FacilityType = 'hospital' | 'clinic';
+
+export type HospitalStatus =
+  | 'pending'
+  | 'under_review'
+  | 'info_required'
+  | 'approved'
+  | 'active'
+  | 'rejected'
+  | 'suspended';
 
 export type RiskLevel = 'critical' | 'high' | 'moderate' | 'low';
 
@@ -40,14 +49,32 @@ export interface Hospital {
   id: string;
   code: string;
   name: string;
+  facility_type?: FacilityType;
+  application_id?: string;
+  address?: string;
   city: string;
   state: string;
+  country?: string;
   region: string;
   bed_capacity: number;
   icu_beds: number;
   contact_email: string;
   contact_phone: string;
   license_number: string;
+  admin_name?: string;
+  admin_email?: string;
+  admin_phone?: string;
+  hospital_type?: string;
+  available_departments?: string[];
+  has_pharmacy?: boolean;
+  clinic_category?: string;
+  consultation_facilities?: string;
+  available_services?: string[];
+  shared_inventory_enabled?: boolean;
+  transfer_participation_enabled?: boolean;
+  notification_preferences?: string;
+  is_demo_record?: boolean;
+  status_remarks?: string;
   status: HospitalStatus;
   participating_since: string;
   last_sync_at: string;
@@ -67,6 +94,12 @@ export interface Medicine {
   is_essential_who: boolean;
   clinical_criticality: ClinicalCriticality;
   clinical_notes?: string;
+  route_of_administration?: string;
+  manufacturer?: string;
+  cold_chain_required?: boolean;
+  default_min_stock?: number;
+  default_safety_stock?: number;
+  default_reorder_point?: number;
 }
 
 export interface MedicineBatch {
@@ -95,6 +128,9 @@ export interface MedicineBatch {
   manufacturer?: string;
   recall_status?: 'none' | 'under_investigation' | 'recalled' | 'resolved';
   recall_reason?: string;
+  po_reference?: string;
+  batch_status?: 'active' | 'quarantined' | 'recalled' | 'depleted';
+  remarks?: string;
 }
 
 export interface StockMovement {
@@ -302,11 +338,35 @@ export interface NetworkMedicineSource {
   }[];
 }
 
+export type AiServiceStatusMode = 'live_ai' | 'demo_ai' | 'unavailable';
+
+export interface AiConversationContext {
+  lastIntent?: string;
+  lastMedicineId?: string;
+  lastMedicineIds?: string[];
+  lastHospitalId?: string;
+  lastBatchId?: string;
+  lastWindowDays?: number;
+  lastSortBy?: 'criticality' | 'expiry' | 'stock' | 'days';
+  lastTopic?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  status_mode?: AiServiceStatusMode;
+  data_timestamp?: string;
+  table?: {
+    columns: string[];
+    rows: string[][];
+  };
+  navigation_links?: {
+    label: string;
+    to: string;
+  }[];
+  follow_up_prompts?: string[];
   sources?: NetworkMedicineSource[];
   suggested_transfer?: {
     source_hospital_id: string;
@@ -317,7 +377,16 @@ export interface ChatMessage {
     max_safe_qty: number;
     reason: string;
   };
+  suggested_procurement?: {
+    medicine_id: string;
+    medicine_name: string;
+    suggested_qty: number;
+    supplier_id?: string;
+    supplier_name?: string;
+    reason: string;
+  };
   verified_data_used?: string[];
+  updated_context?: AiConversationContext;
 }
 
 export interface SimulationScenario {

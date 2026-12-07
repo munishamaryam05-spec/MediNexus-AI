@@ -34,6 +34,7 @@ import {
   resolveEffectiveTheme,
 } from '@/services/hospitalSettingsStore';
 import { getRoleLabel } from '@/utils/formatters';
+import { canAccessHospitalRoute } from '@/utils/permissions';
 
 const HOSPITAL_NAV = [
   { to: '/hospital/overview', label: 'Hospital Overview', icon: LayoutDashboard },
@@ -145,7 +146,7 @@ export const HospitalLayout: React.FC = () => {
         </div>
 
         <nav className="flex-1 overflow-y-auto scrollbar-thin py-3 px-2.5 space-y-0.5">
-          {HOSPITAL_NAV.map((item) => {
+          {HOSPITAL_NAV.filter((item) => canAccessHospitalRoute(user?.role, item.to)).map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

@@ -33,6 +33,7 @@
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: var(--primary-text);
     background-color: var(--app-background);
+    scroll-behavior: smooth;
   }
 
   * {
@@ -261,4 +262,28 @@ html.medinexus-dark body {
 .animate-nexus-flow {
   stroke-dasharray: 6 6;
   animation: nexusFlow 1.6s linear infinite;
+}
+
+@keyframes nexusModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.animate-nexus-modal {
+  animation: nexusModalIn 180ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-nexus-flow,
+  .animate-nexus-modal {
+    animation: none !important;
+  }
 }

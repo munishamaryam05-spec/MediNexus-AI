@@ -51,8 +51,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .select('*')
             .eq('id', data.session.user.id)
             .single();
-          if (profileData) {
+          if (profileData && (profileData as Profile).is_active !== false) {
             setUser(profileData as Profile);
+          } else {
+            await supabase.auth.signOut();
+            setUser(null);
           }
         }
         setLoading(false);
@@ -67,6 +70,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLoading(false);
     };
     init();
+
+    if (DATA_MODE === 'supabase' && supabase) {
+      const sb = supabase;
+      const { data: authSub } = sb.auth.onAuthStateChange(async (event, session) => {
+        if (event === 'SIGNED_OUT' || !session?.user) {
+          setUser(null);
+          return;
+        }
+        const { data: profileData } = await sb
+          .from('profiles')
+          .select('*')
+          .eq('id', session.user.id)
+          .single();
+        if (profileData && (profileData as Profile).is_active !== false) {
+          setUser(profileData as Profile);
+        } else {
+          await sb.auth.signOut();
+          setUser(null);
+        }
+      });
+      return () => authSub.subscription.unsubscribe();
+    }
   }, []);
 
   const signInHospital = async (email: string, password: string) => {
@@ -83,6 +108,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (profErr || !profileData) {
         await supabase.auth.signOut();
         return { ok: false, error: 'Profile record not found.' };
+      }
+      if ((profileData as Profile).is_active === false) {
+        await supabase.auth.signOut();
+        return { ok: false, error: 'Account is suspended or deactivated. Contact your administrator.' };
       }
       if ((profileData as Profile).role === 'central_admin') {
         await supabase.auth.signOut();
@@ -102,13 +131,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!found) {
       return { ok: false, error: 'Hospital account not found. Try a demo hospital account below.' };
     }
+    if (found.is_active === false) {
+      return { ok: false, error: 'Account is deactivated.' };
+    }
     sessionStorage.setItem(SESSION_KEY, found.id);
     setUser(found);
     return { ok: true };
   };
 
   const signInDemoUser = (profileId: string) => {
-    const found = SEED_PROFILES.find((p) => p.id === profileId);
+    const found = SEED_PROFILES.find((p) => p.id === profileId && p.is_active !== false);
     if (found) {
       sessionStorage.setItem(SESSION_KEY, found.id);
       setUser(found);
@@ -126,9 +158,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .select('*')
         .eq('id', data.user.id)
         .single();
-      if (!profileData || (profileData as Profile).role !== 'central_admin') {
+      if (!profileData || (profileData as Profile).role !== 'central_admin' || (profileData as Profile).is_active === false) {
         await supabase.auth.signOut();
-        return { ok: false, error: 'Access denied: Central Network Administrator privileges required.' };
+        return { ok: false, error: 'Access denied: Active Central Network Administrator privileges required.' };
       }
       setUser(profileData as Profile);
       return { ok: true };

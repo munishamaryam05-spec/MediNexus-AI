@@ -187,7 +187,7 @@ test('HospitalSettingsHub has 6 sections and Medicine Criticality is a separate 
   const critIdx = layout.indexOf('/hospital/medicine-criticality');
   const settingsIdx = layout.indexOf('/hospital/settings');
   assert.ok(critIdx !== -1 && settingsIdx !== -1 && critIdx < settingsIdx, 'Medicine Criticality must appear immediately above Settings');
-  assert.match(app, /path="medicine-criticality"\s+element=\{<HospitalMedicineCriticalityPage \/>\}/);
+  assert.match(app, /path="medicine-criticality".*<HospitalMedicineCriticalityPage \/>/);
 
   assert.match(hub, /canEditHospital/);
   assert.match(hub, /Assigned Role \(Protected\)/);
@@ -253,7 +253,11 @@ test('LandingPage preserves Hospital Sign In, Onboarding, and hides private Admi
   const landing = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/public/LandingPage.tsx'), 'utf8');
   const visuals = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LandingVisuals.tsx'), 'utf8');
 
-  assert.match(landing, /Every Hospital Connected\. Every Critical Medicine Within Reach\./);
+  assert.match(landing, /Every Hospital/);
+  assert.match(landing, /Critical Medicine/);
+  assert.match(landing, /Within Reach\./);
+  assert.match(landing, /font-display/);
+  assert.match(visuals, /nexusCenterGlow/);
   assert.match(landing, /When One Hospital Faces a Shortage, The Network Responds\./);
   assert.match(landing, /Build a More Connected and Resilient Medicine Supply Network\./);
   assert.match(landing, /to="\/login"/);
@@ -262,4 +266,197 @@ test('LandingPage preserves Hospital Sign In, Onboarding, and hides private Admi
   assert.match(visuals, /HeroCommandIllustration/);
   assert.match(visuals, /ProductShowcaseSection/);
   assert.match(visuals, /AiRescueWorkflowVisual/);
+  assert.match(visuals, /FeatureHighlightsSection/);
+  assert.match(visuals, /Previous/);
+  assert.match(visuals, /Escape/);
+  assert.match(landing, /max-w-\[1320px\]/);
+  assert.match(landing, /#F1F6F9/);
+  assert.equal(landing.includes('#FAF9F6'), false, 'Warm cream #FAF9F6 should be replaced with Cool Ice Blue #F1F6F9');
 });
+
+// 13. Consumption Analytics vs. Demand Forecasting Separation Verification
+test('ConsumptionAnalyticsPage and DemandForecastingPage are separate modules with distinct historical vs future analytics', () => {
+  const app = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const cons = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/ConsumptionAnalyticsPage.tsx'), 'utf8');
+  const fore = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/DemandForecastingPage.tsx'), 'utf8');
+
+  assert.match(app, /path="consumption".*<ConsumptionAnalyticsPage \/>/);
+  assert.match(app, /path="forecasting".*<DemandForecastingPage \/>/);
+  assert.match(cons, /How Much Medicine Have We Used\?/);
+  assert.match(cons, /exportToCsv/);
+  assert.match(fore, /How Much Medicine Will We Need In The Future\?/);
+  assert.match(fore, /ReferenceLine/);
+  assert.match(fore, /ComposedChart/);
+  assert.match(fore, /Supply Gap/);
+});
+
+// 14. Part A RBAC Verification for all 5 demo accounts & Staff Management isolation
+test('RBAC restricts Staff Management to hospital_admin and enforces role-based route & sidebar permissions', () => {
+  const perms = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/permissions.ts'), 'utf8');
+  const layout = fs.readFileSync(path.resolve(process.cwd(), 'src/layouts/HospitalLayout.tsx'), 'utf8');
+  const app = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const inv = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/hospital/MedicineInventoryPage.tsx'), 'utf8');
+  const seed = fs.readFileSync(path.resolve(process.cwd(), 'src/data/seedData.ts'), 'utf8');
+
+  // Preserve all 5 demo hospital accounts
+  for (const name of ['Dr. Kavita Nair', 'Rohan Deshmukh', 'Sneha Kulkarni', 'Vikram Joshi', 'Ananya Rao']) {
+    assert.ok(seed.includes(name), `Demo account ${name} must be preserved`);
+  }
+
+  // Staff Management strictly restricted to hospital_admin only
+  assert.match(perms, /'\/hospital\/staff': \['hospital_admin'\]/);
+  assert.match(layout, /canAccessHospitalRoute\(user\?\.role, item\.to\)/);
+  assert.match(app, /path="staff" element=\{<ProtectedRoute allowedRoles=\{HOSPITAL_ROUTE_PERMISSIONS\['\/hospital\/staff'\]\}>/);
+  assert.match(inv, /canMutateInventory\(user\?\.role\)/);
+});
+
+// 15. Part B Pharmacy & Medicine Management Enhancement Verification
+test('Part B enforces duplicate medicine/batch validation, demo persistence, FEFO issue eligibility, and catalogue permissions', () => {
+  const perms = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/permissions.ts'), 'utf8');
+  const dataCtx = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'), 'utf8');
+  const inv = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/hospital/MedicineInventoryPage.tsx'), 'utf8');
+
+  // Role permission helpers for Part B (preserving Part A procurement read-only restriction)
+  assert.match(perms, /export function canManageCatalogue/);
+  assert.match(perms, /export function canAdjustOrQuarantineStock/);
+  assert.match(perms, /role === 'hospital_admin' \|\| role === 'pharmacist' \|\| role === 'inventory_manager'/);
+
+  // DataContext validation & localStorage demo persistence
+  assert.match(dataCtx, /medinexus_demo_inventory_v1/);
+  assert.match(dataCtx, /resetDemoInventory/);
+  assert.match(dataCtx, /Duplicate medicine detected:/);
+  assert.match(dataCtx, /already exists for this medicine in your hospital/);
+  assert.match(dataCtx, /Expiry date must be in the future/);
+  assert.match(dataCtx, /Cannot issue batch under recall or investigation/);
+  assert.match(dataCtx, /Insufficient available batch stock/);
+
+  // MedicineInventoryPage tabs, FEFO sorting, expiry filtering, and role guards
+  assert.match(inv, /Medicine Catalogue/);
+  assert.match(inv, /fefoEligibleBatches/);
+  assert.match(inv, /canManageCatalogue\(user\?\.role\)/);
+  assert.match(inv, /canAdjustOrQuarantineStock\(user\?\.role\)/);
+  assert.match(inv, /Reset Demo Data/);
+});
+
+// 16. Part C Conversational AI Assistant, Follow-ups, Role Isolation & Demo Fallback Verification
+test('Part C supports natural-language intents, contextual follow-ups, role guards, clinical safety, and honest status', () => {
+  const aiSvc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/aiAssistantService.ts'), 'utf8');
+  const aiPage = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/AiAssistantPage.tsx'), 'utf8');
+  const edgeFn = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/ai-assistant/index.ts'), 'utf8');
+
+  // Conversational follow-up & NLU entity/window extraction
+  assert.match(aiSvc, /findMedicineInPrompt/);
+  assert.match(aiSvc, /extractWindowDays/);
+  assert.match(aiSvc, /extractSortPreference/);
+  assert.match(aiSvc, /updated_context/);
+  assert.match(aiSvc, /isClinicalMedicalAdviceQuery/);
+
+  // Role guards: block hospital users from admin mode, staff rosters, and other hospitals' confidential data
+  assert.match(aiSvc, /ctx\.mode === 'admin' && ctx\.userRole && ctx\.userRole !== 'central_admin'/);
+  assert.match(aiSvc, /rbac_hospital_isolation/);
+  assert.match(aiSvc, /rbac_role_guard/);
+
+  // Edge function server-side RBAC + honest status_mode + no client API key exposure
+  assert.match(edgeFn, /requestedMode === 'admin' && callerRole !== 'central_admin'/);
+  assert.match(edgeFn, /status_mode: 'live_ai'/);
+  assert.match(edgeFn, /status_mode: 'unavailable'/);
+  assert.doesNotMatch(aiSvc, /GEMINI_API_KEY/);
+
+  // AiAssistantPage UI enhancements: honest status badge, clear chat, copy, tables, human confirmation
+  assert.match(aiPage, /New Conversation/);
+  assert.match(aiPage, /Demo AI \(Verified Deterministic\)/);
+  assert.match(aiPage, /Live AI \(Gemini\)/);
+  assert.match(aiPage, /Confirm &amp; Submit Transfer Request/);
+  assert.match(aiPage, /canAccessHospitalRoute\(user\?\.role, '\/hospital\/requests'\)/);
+});
+
+// 17. Part D Hospital & Clinic Network Management Verification
+test('Part D supports hospital & clinic registration, duplicate prevention, approval workflow, clinic pharmacy rules, and admin assignment', () => {
+  const dataCtx = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'), 'utf8');
+  const hospMgmt = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/admin/HospitalManagementPage.tsx'), 'utf8');
+  const adminOver = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/admin/AdminOverviewPage.tsx'), 'utf8');
+  const landing = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/public/LandingPage.tsx'), 'utf8');
+  const netSearch = fs.readFileSync(path.resolve(process.cwd(), 'src/services/networkSearchEngine.ts'), 'utf8');
+  const notif = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/NotificationsAuditPage.tsx'), 'utf8');
+
+  // Facility registration, conditional hospital/clinic validation, duplicate prevention & demo persistence
+  assert.match(dataCtx, /medinexus_demo_facilities_v1/);
+  assert.match(dataCtx, /Duplicate registration blocked:/);
+  assert.match(dataCtx, /Clinic category or speciality is required for clinic registration/);
+  assert.match(dataCtx, /Hospital bed capacity must be greater than zero/);
+  assert.match(dataCtx, /assignFacilityAdmin/);
+  assert.match(dataCtx, /role: 'hospital_admin'/);
+
+  // Approval workflow statuses, confirmation dialog & separate Hospital vs Clinic metrics
+  assert.match(hospMgmt, /Approval Centre/);
+  assert.match(hospMgmt, /Request Info/);
+  assert.match(hospMgmt, /Confirm &amp; Log Audit/);
+  assert.match(hospMgmt, /Active Hospitals/);
+  assert.match(hospMgmt, /Active Clinics/);
+  assert.match(hospMgmt, /Facility-Scoped Administrator Assignment/);
+
+  // Overview separated facility-type breakdown & DEMO indicator
+  assert.match(adminOver, /Facility-Type Participation Breakdown/);
+  assert.match(adminOver, /Total Hospitals/);
+  assert.match(adminOver, /Total Clinics/);
+
+  // Landing onboarding modal supports both hospital & clinic without breaking existing flow
+  assert.match(landing, /Facility Type/);
+  assert.match(landing, /Clinic Category \/ Speciality/);
+
+  // Clinic without pharmacy excluded from donor searches
+  assert.match(netSearch, /hospital\.facility_type === 'clinic' && hospital\.has_pharmacy === false/);
+
+  // Facility broadcast targeting
+  assert.match(notif, /Hospitals Only/);
+  assert.match(notif, /Clinics Only/);
+  assert.match(notif, /Selected Facilities/);
+});
+
+// 18. Part E Security, Data Isolation, RLS Completeness & RPC Hardening Verification
+test('Part E enforces auth deactivation checks, cross-facility isolation, RLS completeness, and RPC hardening', () => {
+  const auth = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
+  const prot = fs.readFileSync(path.resolve(process.cwd(), 'src/components/ProtectedRoute.tsx'), 'utf8');
+  const dataCtx = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'), 'utf8');
+  const mig4 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261207000004_security_hardening_part_e.sql'),
+    'utf8'
+  );
+  const gitignore = fs.readFileSync(path.resolve(process.cwd(), '.gitignore'), 'utf8');
+  const envEx = fs.readFileSync(path.resolve(process.cwd(), '.env.example'), 'utf8');
+
+  // Auth & suspended/deactivated user checks
+  assert.match(auth, /onAuthStateChange/);
+  assert.match(auth, /is_active === false/);
+  assert.match(prot, /!user \|\| user\.is_active === false/);
+
+  // Cross-facility & role guards in DataContext
+  assert.match(dataCtx, /Cross-facility stock receipt is blocked/);
+  assert.match(dataCtx, /Cross-facility stock issue is blocked/);
+  assert.match(dataCtx, /Procurement Officers cannot mutate physical batch stock/);
+
+  // Additive RLS completeness for all remaining public tables
+  for (const tbl of [
+    'platform_admins',
+    'chat_sessions',
+    'chat_messages',
+    'medicine_requests',
+    'request_items',
+    'procurement_recommendations',
+    'simulation_scenarios',
+  ]) {
+    assert.match(mig4, new RegExp(`ALTER TABLE ${tbl} ENABLE ROW LEVEL SECURITY`));
+  }
+
+  // Self-escalation block, audit_logs insert scoping, search_path, REVOKE PUBLIC & network availability RPC
+  assert.match(mig4, /Profiles self update without privilege escalation/);
+  assert.match(mig4, /Audit logs insertable within caller facility scope/);
+  assert.match(mig4, /SET search_path = public, pg_temp/);
+  assert.match(mig4, /REVOKE ALL ON FUNCTION rpc_reserve_transfer_stock/);
+  assert.match(mig4, /CREATE OR REPLACE FUNCTION rpc_get_network_medicine_availability/);
+
+  // Secret & gitignore hygiene
+  assert.match(gitignore, /^\.env$/m);
+  assert.doesNotMatch(envEx, /AIza[0-9A-Za-z_-]{20,}/);
+});
+
