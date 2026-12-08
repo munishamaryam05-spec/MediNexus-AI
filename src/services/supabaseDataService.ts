@@ -7,6 +7,7 @@ import {
   Hospital,
   Medicine,
   MedicineBatch,
+  PaymentTransaction,
   Profile,
   PurchaseOrder,
   StockMovement,
@@ -29,6 +30,7 @@ export interface SupabaseSnapshot {
   notifications: AppNotification[];
   auditLogs: AuditLog[];
   profiles: Profile[];
+  paymentTransactions: PaymentTransaction[];
 }
 
 function assertOk<T>(res: { data: T | null; error: { message: string } | null }, context: string): T {
@@ -160,6 +162,7 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
       unit_price: unitPrice,
       total_amount: qty * unitPrice,
       status: po.status as PurchaseOrder['status'],
+      payment_status: (po.payment_status as PurchaseOrder['payment_status']) ?? 'unpaid',
       expected_delivery_date: String(po.expected_delivery_date),
       created_by: po.created_by ? profileMap.get(String(po.created_by))?.full_name ?? String(po.created_by) : 'System',
       approved_by: po.approved_by ? profileMap.get(String(po.approved_by))?.full_name ?? String(po.approved_by) : undefined,
@@ -241,6 +244,15 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     };
   });
 
+  // Fetch payment_transactions if migration 0005 has been applied (non-fatal if pending)
+  const payRes = await client
+    .from('payment_transactions')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  const paymentTransactions: PaymentTransaction[] =
+    !payRes.error && Array.isArray(payRes.data) ? (payRes.data as PaymentTransaction[]) : [];
+
   return {
     hospitals,
     medicines,
@@ -254,6 +266,7 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     notifications,
     auditLogs,
     profiles,
+    paymentTransactions,
   };
 }
 

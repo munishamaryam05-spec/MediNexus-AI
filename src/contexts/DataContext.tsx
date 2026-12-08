@@ -9,6 +9,7 @@ import {
   Hospital,
   Medicine,
   MedicineBatch,
+  PaymentTransaction,
   Profile,
   PurchaseOrder,
   StockMovement,
@@ -71,6 +72,7 @@ interface DataContextValue {
   notifications: AppNotification[];
   auditLogs: AuditLog[];
   profiles: Profile[];
+  paymentTransactions: PaymentTransaction[];
   predictions: StockoutPrediction[];
   expiryRisks: ExpiryRiskItem[];
 
@@ -270,6 +272,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [notifications, setNotifications] = useState<AppNotification[]>(isLive ? [] : SEED_NOTIFICATIONS);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(isLive ? [] : SEED_AUDIT_LOGS);
   const [profiles, setProfiles] = useState<Profile[]>(isLive ? [] : SEED_PROFILES);
+  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
 
   const refreshData = useCallback(async () => {
     if (!isLive || !supabase) return;
@@ -289,6 +292,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setNotifications(snap.notifications);
       setAuditLogs(snap.auditLogs);
       setProfiles(snap.profiles);
+      setPaymentTransactions(snap.paymentTransactions);
     } catch (err) {
       // Never silently fall back to demo data in live supabase mode
       setError(err instanceof Error ? err.message : 'Failed to load data from Supabase.');
@@ -1701,6 +1705,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         notifications,
         auditLogs,
         profiles,
+        paymentTransactions,
         predictions,
         expiryRisks,
         addMedicine,

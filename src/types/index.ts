@@ -33,6 +33,29 @@ export type TransferStatus =
 
 export type PurchaseOrderStatus = 'draft' | 'pending_approval' | 'approved' | 'ordered' | 'delayed' | 'received' | 'cancelled';
 
+export type PaymentStatus = 'unpaid' | 'created' | 'pending' | 'paid' | 'failed' | 'refunded';
+
+export type RefundStatus = 'none' | 'pending' | 'processed' | 'failed';
+
+export interface PaymentTransaction {
+  id: string;
+  hospital_id: string;
+  purchase_order_id: string;
+  supplier_id: string;
+  amount_paise: number;
+  currency: 'INR';
+  payment_provider: 'razorpay';
+  razorpay_order_id: string | null;
+  razorpay_payment_id: string | null;
+  payment_status: Exclude<PaymentStatus, 'unpaid'>;
+  created_by: string | null;
+  failure_reason?: string | null;
+  refund_reference?: string | null;
+  refund_status?: RefundStatus | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Profile {
   id: string;
   email: string;
@@ -249,6 +272,7 @@ export interface PurchaseOrder {
   unit_price: number;
   total_amount: number;
   status: PurchaseOrderStatus;
+  payment_status?: PaymentStatus;
   expected_delivery_date: string;
   created_by: string;
   approved_by?: string;

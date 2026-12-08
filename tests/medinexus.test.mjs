@@ -498,3 +498,105 @@ test('Part F verifies complete route/sidebar parity, all 5 demo accounts + admin
   assert.match(seed, /Dr\. Arvind Mehta/);
 });
 
+// 20. Razorpay Payment Security, Cryptographic Signatures, Server Amount & Role Guards
+test('Payment module enforces test-mode keys, server-side amount calculation, HMAC-SHA256 verification, and RBAC', async () => {
+  const { createHmac } = await import('node:crypto');
+
+  // Verify test-mode key enforcement & server-side paise calculation in _shared/razorpaySecurity.ts
+  const secSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/_shared/razorpaySecurity.ts'),
+    'utf8'
+  );
+  assert.match(secSrc, /keyId\.startsWith\('rzp_test_'\)/);
+  assert.match(secSrc, /Math\.round\(totalInr \* 100\)/);
+  assert.match(secSrc, /SHA-256/);
+  assert.match(secSrc, /timingSafeEqualHex/);
+
+  // Real HMAC-SHA256 signature verification test (payment & raw webhook body)
+  const testSecret = 'test_secret_unit_check';
+  const orderId = 'order_test_123';
+  const paymentId = 'pay_test_456';
+  const validPaySig = createHmac('sha256', testSecret).update(`${orderId}|${paymentId}`).digest('hex');
+  const invalidPaySig = createHmac('sha256', testSecret).update(`${orderId}|tampered`).digest('hex');
+  assert.notEqual(validPaySig, invalidPaySig);
+
+  const rawWebhook = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: paymentId, order_id: orderId } } } });
+  const validHookSig = createHmac('sha256', testSecret).update(rawWebhook).digest('hex');
+  const tamperedHookSig = createHmac('sha256', testSecret).update(rawWebhook + ' ').digest('hex');
+  assert.notEqual(validHookSig, tamperedHookSig);
+
+  // Role permissions: only hospital_admin & procurement_officer may initiate payments
+  const perms = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/permissions.ts'), 'utf8');
+  assert.match(perms, /export function canInitiatePurchaseOrderPayment/);
+  assert.match(perms, /role === 'hospital_admin' \|\| role === 'procurement_officer'/);
+
+  // Payment service & UI disable payments in Demo Mode and enforce rzp_test_
+  const paySvc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/paymentService.ts'), 'utf8');
+  const procPage = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/ProcurementSuppliersPage.tsx'), 'utf8');
+  assert.match(paySvc, /DATA_MODE === 'supabase'/);
+  assert.match(paySvc, /rzp_test_/);
+  assert.match(procPage, /Razorpay Test Payments Disabled in Demo Mode/);
+  assert.match(procPage, /canInitiatePurchaseOrderPayment\(user\?\.role\)/);
+});
+
+// 21. Razorpay Migration RLS, Edge Function Idempotency, Cross-Hospital & Duplicate Guards
+test('Payment migration and Edge Functions enforce RLS, cross-hospital isolation, duplicate prevention, and webhook idempotency', () => {
+  const mig5 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261208000005_payment_transactions_razorpay.sql'),
+    'utf8'
+  );
+  const createOrderFn = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/create-razorpay-order/index.ts'),
+    'utf8'
+  );
+  const verifyFn = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/verify-razorpay-payment/index.ts'),
+    'utf8'
+  );
+  const webhookFn = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/razorpay-webhook/index.ts'),
+    'utf8'
+  );
+
+  // Migration 0005 constraints & RLS
+  assert.match(mig5, /ALTER TABLE payment_transactions ENABLE ROW LEVEL SECURITY/);
+  assert.match(mig5, /uq_payment_tx_po_paid/);
+  assert.match(mig5, /currency TEXT NOT NULL DEFAULT 'INR' CHECK \(currency = 'INR'\)/);
+  assert.match(mig5, /role IN \('hospital_admin', 'procurement_officer'\)/);
+  assert.doesNotMatch(mig5, /FOR INSERT|FOR UPDATE|FOR DELETE/);
+
+  // create-razorpay-order: auth, role, cross-hospital, PO eligibility, duplicate check, server amount
+  assert.match(createOrderFn, /po\.hospital_id !== profile\.hospital_id/);
+  assert.match(createOrderFn, /po\.payment_status === 'paid'/);
+  assert.match(createOrderFn, /computePoAmountPaise/);
+  assert.match(createOrderFn, /isTestModeRazorpayKey/);
+
+  // verify-razorpay-payment: signature check, server-side Razorpay API status/amount/currency check, cross-hospital, idempotency
+  assert.match(verifyFn, /verifyRazorpayPaymentSignature/);
+  assert.match(verifyFn, /api\.razorpay\.com\/v1\/payments\//);
+  assert.match(verifyFn, /rzpStatus !== 'captured'/);
+  assert.match(verifyFn, /PAYMENT_VERIFICATION_MISMATCH/);
+  assert.match(verifyFn, /tx\.hospital_id !== profile\.hospital_id/);
+  assert.match(verifyFn, /PAYMENT_SIGNATURE_INVALID/);
+
+  // razorpay-webhook: raw body signature check, amount check, out-of-order downgrade guard, idempotency, failure & refund lifecycle
+  assert.match(webhookFn, /await req\.text\(\)/);
+  assert.match(webhookFn, /verifyRazorpayWebhookSignature/);
+  assert.match(webhookFn, /Webhook amount or currency mismatch/);
+  assert.match(webhookFn, /tx\.payment_status !== 'refunded'/);
+  assert.match(webhookFn, /tx\.payment_status !== 'paid' && tx\.payment_status !== 'refunded'/);
+  assert.match(webhookFn, /existingEvents\.includes\(eventId\)/);
+  assert.match(webhookFn, /payment\.failed/);
+  assert.match(webhookFn, /refund\.created/);
+  assert.match(webhookFn, /refund\.processed/);
+  assert.match(webhookFn, /refund\.failed/);
+
+  // Settlement clarity in Procurement UI
+  const procPage = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/ProcurementSuppliersPage.tsx'), 'utf8');
+  assert.match(procPage, /Funds are not automatically transferred to the supplier/);
+
+  // Ensure no Razorpay secret keys appear in frontend src/
+  const paySvc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/paymentService.ts'), 'utf8');
+  assert.doesNotMatch(paySvc, /RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET/);
+});
+

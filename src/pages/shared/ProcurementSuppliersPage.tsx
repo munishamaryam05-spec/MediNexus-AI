@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ShoppingCart, Truck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CreditCard, FileText, RefreshCw, ShoppingCart, Truck } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useData } from '@/contexts/DataContext';
 import { findNetworkMedicineSources } from '@/services/networkSearchEngine';
-import { formatCurrency, formatDate } from '@/utils/formatters';
+import { initiatePurchaseOrderPayment, isPaymentModuleEnabled } from '@/services/paymentService';
+import { PaymentTransaction } from '@/types';
+import { formatCurrency, formatDate, formatDateTime } from '@/utils/formatters';
+import { canInitiatePurchaseOrderPayment } from '@/utils/permissions';
 
 export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 'procurement' | 'suppliers' }> = ({
   isAdminScope = false,
@@ -15,12 +18,14 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
     suppliers,
     supplierMedicines,
     purchaseOrders,
+    paymentTransactions,
     medicines,
     hospitals,
     batches,
     consumptionRecords,
     createPurchaseOrder,
     approvePurchaseOrder,
+    refreshData,
   } = useData();
 
   const hospitalId = user?.hospital_id ?? 'hosp-a';
@@ -32,6 +37,17 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
   };
 
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [payingPoId, setPayingPoId] = useState<string | null>(null);
+  const [receiptTx, setReceiptTx] = useState<PaymentTransaction | null>(null);
+  const paymentEnabled = isPaymentModuleEnabled();
+  const canPay = !isAdminScope && canInitiatePurchaseOrderPayment(user?.role);
+  const myHospitalName = hospitals.find((h) => h.id === hospitalId)?.name ?? 'Hospital';
+
+  const scopedPayments = useMemo(
+    () => paymentTransactions.filter((tx) => (isAdminScope ? true : tx.hospital_id === hospitalId)),
+    [paymentTransactions, isAdminScope, hospitalId]
+  );
 
   const reorderRecs = useMemo(() => {
     return predictions
@@ -173,6 +189,18 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
           <button onClick={() => setFeedback(null)} className="underline">Dismiss</button>
         </div>
       )}
+      {paymentError && (
+        <div className="p-3 rounded bg-[#FDECEC] border border-[#D84F54]/30 text-xs font-medium text-[#D84F54] flex justify-between">
+          <span>{paymentError}</span>
+          <button onClick={() => setPaymentError(null)} className="underline">Dismiss</button>
+        </div>
+      )}
+      {!paymentEnabled && (
+        <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-800">
+          <strong>Razorpay Test Payments Disabled in Demo Mode:</strong> Payments require{' '}
+          <span className="font-mono">VITE_DATA_MODE=supabase</span> and server-side Razorpay Test Mode secrets. No simulated payments or fake receipts are generated.
+        </div>
+      )}
 
       {/* Recommendations */}
       <div className="bg-white border border-slate-200 rounded-md shadow-card overflow-x-auto">
@@ -257,14 +285,18 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
               <th className="py-2.5 px-3">Supplier</th>
               <th className="py-2.5 px-3 text-right">Qty / Total</th>
               <th className="py-2.5 px-3">Expected</th>
-              <th className="py-2.5 px-3">Status</th>
-              <th className="py-2.5 px-4 text-right">Approval</th>
+              <th className="py-2.5 px-3">PO Status</th>
+              <th className="py-2.5 px-3">Payment</th>
+              <th className="py-2.5 px-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
             {scopedPos.map((po) => {
               const med = medicines.find((m) => m.id === po.medicine_id);
               const sup = suppliers.find((s) => s.id === po.supplier_id);
+              const payStatus = po.payment_status ?? 'unpaid';
+              const isEligibleForPay = ['approved', 'ordered', 'delayed'].includes(po.status) && payStatus !== 'paid' && payStatus !== 'refunded';
+              const matchedTx = scopedPayments.find((tx) => tx.purchase_order_id === po.id);
               return (
                 <tr key={po.id}>
                   <td className="py-3 px-4 font-mono font-bold text-[#142C49]">{po.po_number}</td>
@@ -285,7 +317,22 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
                       </span>
                     )}
                   </td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3 px-3">
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                        payStatus === 'paid'
+                          ? 'bg-[#EAF4F2] text-[#087F75]'
+                          : payStatus === 'failed'
+                          ? 'bg-[#FDECEC] text-[#D84F54]'
+                          : payStatus === 'refunded'
+                          ? 'bg-slate-200 text-slate-700'
+                          : 'bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      {payStatus}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                     {po.status === 'pending_approval' ? (
                       <button
                         onClick={() => {
@@ -295,6 +342,47 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#087F75] text-white font-semibold"
                       >
                         <CheckCircle2 className="w-3 h-3" /> Approve PO
+                      </button>
+                    ) : canPay && isEligibleForPay ? (
+                      <button
+                        type="button"
+                        disabled={!paymentEnabled || payingPoId === po.id}
+                        title={!paymentEnabled ? 'Payments disabled in Demo Mode' : 'Pay via Razorpay Test Mode'}
+                        onClick={async () => {
+                          if (payingPoId) return;
+                          setPaymentError(null);
+                          setPayingPoId(po.id);
+                          const res = await initiatePurchaseOrderPayment({
+                            purchaseOrderId: po.id,
+                            hospitalName: myHospitalName,
+                            supplierName: sup?.name ?? 'Supplier',
+                            userName: actor.name,
+                            userEmail: user?.email ?? '',
+                            onStatusChange: (state, msg) => {
+                              if (state === 'creating_order' || state === 'checkout_open' || state === 'verifying' || state === 'paid') {
+                                setFeedback(msg ?? null);
+                              }
+                            },
+                          });
+                          setPayingPoId(null);
+                          if (!res.ok && res.error) {
+                            setPaymentError(res.error);
+                          } else if (res.ok) {
+                            await refreshData();
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#142C49] text-white font-semibold disabled:opacity-50"
+                      >
+                        {payStatus === 'failed' ? <RefreshCw className="w-3 h-3" /> : <CreditCard className="w-3 h-3" />}
+                        {payingPoId === po.id ? 'Processing...' : payStatus === 'failed' ? 'Retry Payment' : 'Pay Now'}
+                      </button>
+                    ) : matchedTx ? (
+                      <button
+                        type="button"
+                        onClick={() => setReceiptTx(matchedTx)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-[#142C49] font-semibold"
+                      >
+                        <FileText className="w-3 h-3" /> Receipt
                       </button>
                     ) : (
                       <span className="text-slate-400">{po.approved_by ?? '—'}</span>
@@ -306,6 +394,92 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
           </tbody>
         </table>
       </div>
+
+      {/* Verified Payment Transactions & Receipts */}
+      <div className="bg-white border border-slate-200 rounded-md shadow-card overflow-x-auto">
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="font-bold text-sm text-[#142C49] flex items-center gap-2">
+            <CreditCard className="w-4 h-4 text-[#087F75]" />
+            Razorpay Test Payment Transactions ({scopedPayments.length})
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Collected to MediNexus AI Platform Merchant Account (Test Mode) • Supplier payouts/Route excluded
+          </span>
+        </div>
+        {scopedPayments.length === 0 ? (
+          <div className="p-4 text-xs text-slate-500">
+            {paymentEnabled
+              ? 'No payment transactions recorded yet.'
+              : 'No payment transactions in Demo Mode (live Supabase + Razorpay Test Mode required).'}
+          </div>
+        ) : (
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
+                <th className="py-2.5 px-4">Transaction ID</th>
+                <th className="py-2.5 px-3">Razorpay Order / Payment</th>
+                <th className="py-2.5 px-3 text-right">Amount (INR)</th>
+                <th className="py-2.5 px-3">Status</th>
+                <th className="py-2.5 px-3">Updated</th>
+                <th className="py-2.5 px-4 text-right">Receipt</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {scopedPayments.map((tx) => (
+                <tr key={tx.id}>
+                  <td className="py-2.5 px-4 font-mono text-[11px]">{tx.id.slice(0, 8)}…</td>
+                  <td className="py-2.5 px-3 font-mono text-[11px]">
+                    {tx.razorpay_order_id ?? '—'} {tx.razorpay_payment_id ? `• ${tx.razorpay_payment_id}` : ''}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono font-semibold">
+                    {formatCurrency(tx.amount_paise / 100)}
+                  </td>
+                  <td className="py-2.5 px-3 uppercase font-semibold">{tx.payment_status}</td>
+                  <td className="py-2.5 px-3 text-slate-500">{formatDateTime(tx.updated_at)}</td>
+                  <td className="py-2.5 px-4 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setReceiptTx(tx)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-[#142C49] font-semibold"
+                    >
+                      <FileText className="w-3 h-3" /> View Receipt
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* Verified Payment Receipt Modal */}
+      {receiptTx && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-md border border-slate-200 shadow-elevated max-w-md w-full p-5 space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h3 className="text-sm font-bold text-[#142C49]">Payment Transaction Receipt (Test Mode)</h3>
+              <button type="button" onClick={() => setReceiptTx(null)} className="text-slate-500 underline">
+                Close
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              <div><strong>Transaction UUID:</strong> <span className="font-mono">{receiptTx.id}</span></div>
+              <div><strong>Razorpay Order ID:</strong> <span className="font-mono">{receiptTx.razorpay_order_id ?? 'N/A'}</span></div>
+              <div><strong>Razorpay Payment ID:</strong> <span className="font-mono">{receiptTx.razorpay_payment_id ?? 'Pending'}</span></div>
+              <div><strong>Amount:</strong> <span className="font-mono font-bold">{formatCurrency(receiptTx.amount_paise / 100)} ({receiptTx.currency})</span></div>
+              <div><strong>Status:</strong> <span className="uppercase font-semibold">{receiptTx.payment_status}</span></div>
+              <div><strong>Settlement Scope:</strong> MediNexus AI Platform Razorpay Merchant Account (Test Mode). Funds are not automatically transferred to the supplier.</div>
+              {receiptTx.failure_reason && (
+                <div className="text-[#D84F54]"><strong>Failure Reason:</strong> {receiptTx.failure_reason}</div>
+              )}
+              {receiptTx.refund_reference && (
+                <div><strong>Refund Reference:</strong> <span className="font-mono">{receiptTx.refund_reference}</span> ({receiptTx.refund_status})</div>
+              )}
+              <div><strong>Timestamp:</strong> {formatDateTime(receiptTx.updated_at)}</div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

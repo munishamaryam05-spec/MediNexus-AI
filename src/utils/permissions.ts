@@ -37,3 +37,7 @@ export function canManageCatalogue(role: UserRole | undefined): boolean {
 export function canAdjustOrQuarantineStock(role: UserRole | undefined): boolean {
   return role === 'hospital_admin' || role === 'inventory_manager' || role === 'pharmacist';
 }
+
+export function canInitiatePurchaseOrderPayment(role: UserRole | undefined): boolean {
+  return role === 'hospital_admin' || role === 'procurement_officer';
+}
