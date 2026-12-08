@@ -41,7 +41,7 @@ export const MedicineInventoryPage: React.FC = () => {
 
   const hospitalId = user?.hospital_id ?? 'hosp-a';
   const canMutate = canMutateInventory(user?.role);
-  const canCatalogue = canManageCatalogue(user?.role);
+  const canCatalogue = canManageCatalogue(user?.role) && (isDemoMode || user?.role === 'central_admin');
   const canAdjust = canAdjustOrQuarantineStock(user?.role);
 
   const actor = {
@@ -402,6 +402,14 @@ export const MedicineInventoryPage: React.FC = () => {
                   <Plus className="w-3.5 h-3.5" />
                   Add Medicine
                 </button>
+              )}
+              {!isDemoMode && user?.role !== 'central_admin' && (
+                <span
+                  title="Shared master catalogue entries require Central Network Administrator approval in live Supabase mode"
+                  className="px-2.5 py-1 rounded bg-slate-100 text-slate-600 text-[11px] font-medium"
+                >
+                  Shared Catalogue: Read-Only (Central Admin Approval Required)
+                </span>
               )}
             </>
           ) : (

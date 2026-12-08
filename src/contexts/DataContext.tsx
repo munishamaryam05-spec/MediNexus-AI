@@ -448,6 +448,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const addMedicine: DataContextValue['addMedicine'] = (med, actor) => {
+    if (isLive && actor.role !== 'central_admin') {
+      return {
+        ok: false,
+        error:
+          'In live Supabase mode, shared master catalogue additions require Central Network Administrator approval. Use hospital-specific Medicine Criticality for local overrides.',
+      };
+    }
     const duplicate = medicines.find(
       (m) =>
         m.sku.trim().toLowerCase() === med.sku.trim().toLowerCase() ||
@@ -489,6 +496,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const editMedicine = (id: string, updates: Partial<Medicine>, actor: ActorInfo) => {
+    if (isLive && actor.role !== 'central_admin') return;
     const existing = medicines.find((m) => m.id === id);
     if (!existing) return;
     if (isLive && supabase) {

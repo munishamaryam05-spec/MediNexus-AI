@@ -600,3 +600,73 @@ test('Payment migration and Edge Functions enforce RLS, cross-hospital isolation
   assert.doesNotMatch(paySvc, /RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET/);
 });
 
+// 22. Migration Audit Corrections: recall columns, hospital_alert_preferences RLS, and tightened 0003 policies
+test('Migration 0004 adds recall_status/recall_reason before RPC, secures hospital_alert_preferences, and tightens 0003 RLS', () => {
+  const mig4 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261207000004_security_hardening_part_e.sql'),
+    'utf8'
+  );
+
+  // recall_status & recall_reason added BEFORE rpc_get_network_medicine_availability
+  const recallColIdx = mig4.indexOf('ADD COLUMN IF NOT EXISTS recall_status');
+  const recallReasonIdx = mig4.indexOf('ADD COLUMN IF NOT EXISTS recall_reason');
+  const rpcIdx = mig4.indexOf('CREATE OR REPLACE FUNCTION rpc_get_network_medicine_availability');
+  assert.ok(recallColIdx > 0 && recallReasonIdx > 0 && rpcIdx > recallReasonIdx);
+  assert.match(mig4, /chk_medicine_batches_recall_status/);
+  assert.match(mig4, /'none', 'under_investigation', 'recalled', 'resolved'/);
+
+  // hospital_alert_preferences granular RLS (TO authenticated, active checks, no FOR ALL)
+  assert.match(mig4, /ALTER TABLE hospital_alert_preferences ENABLE ROW LEVEL SECURITY/);
+  assert.match(mig4, /Alert prefs readable by owning hospital or admin/);
+  assert.match(mig4, /Alert prefs insertable by authorized hospital staff/);
+  assert.match(mig4, /Alert prefs updatable by authorized hospital staff/);
+  assert.match(mig4, /Alert prefs deletable by hospital admin/);
+  assert.doesNotMatch(
+    mig4.slice(mig4.indexOf('hospital_alert_preferences ENABLE ROW LEVEL SECURITY'), mig4.indexOf('-- 4c.')),
+    /FOR ALL/
+  );
+
+  // Tightened medicines, notifications, and notification_recipients policies
+  assert.match(mig4, /Medicines insertable only by central admin/);
+  assert.match(mig4, /Medicines updatable only by central admin/);
+  assert.match(mig4, /Notifications insertable by active authenticated actor/);
+  assert.match(mig4, /Notification recipients updatable for own hospital or user only/);
+  assert.match(mig4, /Notification recipients deletable only by central admin/);
+});
+
+// 23. Final RLS Corrections: notifications attribution, recipient isolation, and shared medicines protection
+test('Migration 0004 blocks created_by NULL notifications, global recipient bypass, and hospital shared-catalogue mutations', () => {
+  const mig4 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261207000004_security_hardening_part_e.sql'),
+    'utf8'
+  );
+  const dataCtx = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'), 'utf8');
+  const inv = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/hospital/MedicineInventoryPage.tsx'), 'utf8');
+
+  // Notifications INSERT requires created_by = auth.uid() for non-admin hospital users (no created_by IS NULL)
+  const notifSection = mig4.slice(
+    mig4.indexOf('CREATE POLICY "Notifications insertable by active authenticated actor"'),
+    mig4.indexOf('DROP POLICY IF EXISTS "Notification recipients scoped to hospital, user, or admin"')
+  );
+  assert.match(notifSection, /created_by = auth\.uid\(\)/);
+  assert.doesNotMatch(notifSection, /created_by IS NULL/);
+
+  // notification_recipients INSERT & UPDATE require hospital_id = current_user_hospital_id() AND hospital_id IS NOT NULL + same-hospital user_id check
+  const recipSection = mig4.slice(
+    mig4.indexOf('CREATE POLICY "Notification recipients insertable for own hospital or by admin"'),
+    mig4.indexOf('-- 5. Harden all SECURITY DEFINER RPCs')
+  );
+  assert.match(recipSection, /hospital_id = current_user_hospital_id\(\)/);
+  assert.match(recipSection, /hospital_id IS NOT NULL/);
+  assert.match(recipSection, /target_p\.hospital_id = current_user_hospital_id\(\)/);
+
+  // Shared medicines INSERT & UPDATE restricted to is_central_admin()
+  assert.match(mig4, /CREATE POLICY "Medicines insertable only by central admin"[\s\S]*?WITH CHECK \(is_central_admin\(\)\)/);
+  assert.match(mig4, /CREATE POLICY "Medicines updatable only by central admin"[\s\S]*?USING \(is_central_admin\(\)\)[\s\S]*?WITH CHECK \(is_central_admin\(\)\)/);
+
+  // DataContext & MedicineInventoryPage preserve Demo Mode Part B while gating live Supabase shared catalogue
+  assert.match(dataCtx, /In live Supabase mode, shared master catalogue additions require Central Network Administrator approval/);
+  assert.match(inv, /canManageCatalogue\(user\?\.role\) && \(isDemoMode \|\| user\?\.role === 'central_admin'\)/);
+  assert.match(inv, /Shared Catalogue: Read-Only \(Central Admin Approval Required\)/);
+});
+

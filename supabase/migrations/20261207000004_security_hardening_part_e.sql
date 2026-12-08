@@ -125,6 +125,217 @@ CREATE POLICY "Audit logs insertable within caller facility scope" ON audit_logs
     AND (hospital_id = current_user_hospital_id() OR is_central_admin())
   );
 
+-- 4b. Secure hospital_alert_preferences with granular RLS (no unrestricted FOR ALL)
+ALTER TABLE hospital_alert_preferences ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Alert prefs readable by owning hospital or admin" ON hospital_alert_preferences;
+CREATE POLICY "Alert prefs readable by owning hospital or admin"
+  ON hospital_alert_preferences
+  FOR SELECT
+  TO authenticated
+  USING (hospital_id = current_user_hospital_id() OR is_central_admin());
+
+DROP POLICY IF EXISTS "Alert prefs insertable by authorized hospital staff" ON hospital_alert_preferences;
+CREATE POLICY "Alert prefs insertable by authorized hospital staff"
+  ON hospital_alert_preferences
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    hospital_id = current_user_hospital_id()
+    AND EXISTS (
+      SELECT 1 FROM profiles p
+      WHERE p.id = auth.uid()
+        AND p.is_active = TRUE
+        AND p.role IN ('hospital_admin', 'pharmacist', 'inventory_manager')
+    )
+  );
+
+DROP POLICY IF EXISTS "Alert prefs updatable by authorized hospital staff" ON hospital_alert_preferences;
+CREATE POLICY "Alert prefs updatable by authorized hospital staff"
+  ON hospital_alert_preferences
+  FOR UPDATE
+  TO authenticated
+  USING (
+    hospital_id = current_user_hospital_id()
+    AND EXISTS (
+      SELECT 1 FROM profiles p
+      WHERE p.id = auth.uid()
+        AND p.is_active = TRUE
+        AND p.role IN ('hospital_admin', 'pharmacist', 'inventory_manager')
+    )
+  )
+  WITH CHECK (
+    hospital_id = current_user_hospital_id()
+    AND EXISTS (
+      SELECT 1 FROM profiles p
+      WHERE p.id = auth.uid()
+        AND p.is_active = TRUE
+        AND p.role IN ('hospital_admin', 'pharmacist', 'inventory_manager')
+    )
+  );
+
+DROP POLICY IF EXISTS "Alert prefs deletable by hospital admin" ON hospital_alert_preferences;
+CREATE POLICY "Alert prefs deletable by hospital admin"
+  ON hospital_alert_preferences
+  FOR DELETE
+  TO authenticated
+  USING (
+    hospital_id = current_user_hospital_id()
+    AND EXISTS (
+      SELECT 1 FROM profiles p
+      WHERE p.id = auth.uid()
+        AND p.is_active = TRUE
+        AND p.role = 'hospital_admin'
+    )
+  );
+
+-- 4c. Tighten medicines, notifications, and notification_recipients policies from migration 0003
+DROP POLICY IF EXISTS "Medicines readable by authenticated" ON medicines;
+CREATE POLICY "Medicines readable by active authenticated users"
+  ON medicines
+  FOR SELECT
+  TO authenticated
+  USING (
+    EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.is_active = TRUE)
+    OR is_central_admin()
+  );
+
+DROP POLICY IF EXISTS "Medicines insertable by authenticated" ON medicines;
+DROP POLICY IF EXISTS "Medicines insertable by authorized pharmacy or admin" ON medicines;
+CREATE POLICY "Medicines insertable only by central admin"
+  ON medicines
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (is_central_admin());
+
+DROP POLICY IF EXISTS "Medicines updatable by authenticated" ON medicines;
+DROP POLICY IF EXISTS "Medicines updatable by authorized pharmacy or admin" ON medicines;
+CREATE POLICY "Medicines updatable only by central admin"
+  ON medicines
+  FOR UPDATE
+  TO authenticated
+  USING (is_central_admin())
+  WITH CHECK (is_central_admin());
+
+DROP POLICY IF EXISTS "Notifications readable by authenticated" ON notifications;
+DROP POLICY IF EXISTS "Notifications readable by scoped recipients or admin" ON notifications;
+CREATE POLICY "Notifications readable by scoped recipients or admin"
+  ON notifications
+  FOR SELECT
+  TO authenticated
+  USING (
+    is_central_admin()
+    OR (
+      EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.is_active = TRUE)
+      AND (
+        created_by = auth.uid()
+        OR EXISTS (
+          SELECT 1 FROM notification_recipients nr
+          WHERE nr.notification_id = notifications.id
+            AND (
+              nr.hospital_id = current_user_hospital_id()
+              OR nr.user_id = auth.uid()
+              OR nr.hospital_id IS NULL
+            )
+        )
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "Notifications insertable by authenticated" ON notifications;
+DROP POLICY IF EXISTS "Notifications insertable by active authenticated actor" ON notifications;
+CREATE POLICY "Notifications insertable by active authenticated actor"
+  ON notifications
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    is_central_admin()
+    OR (
+      created_by = auth.uid()
+      AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.is_active = TRUE)
+    )
+  );
+
+DROP POLICY IF EXISTS "Notification recipients scoped to hospital, user, or admin" ON notification_recipients;
+DROP POLICY IF EXISTS "Notification recipients readable by scoped hospital, user, or admin" ON notification_recipients;
+CREATE POLICY "Notification recipients readable by scoped hospital, user, or admin"
+  ON notification_recipients
+  FOR SELECT
+  TO authenticated
+  USING (
+    is_central_admin()
+    OR (
+      (
+        hospital_id = current_user_hospital_id()
+        OR user_id = auth.uid()
+        OR hospital_id IS NULL
+      )
+      AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.is_active = TRUE)
+    )
+  );
+
+DROP POLICY IF EXISTS "Notification recipients insertable for own hospital or by admin" ON notification_recipients;
+CREATE POLICY "Notification recipients insertable for own hospital or by admin"
+  ON notification_recipients
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    is_central_admin()
+    OR (
+      hospital_id = current_user_hospital_id()
+      AND hospital_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.is_active = TRUE)
+      AND (
+        user_id IS NULL
+        OR EXISTS (
+          SELECT 1 FROM profiles target_p
+          WHERE target_p.id = notification_recipients.user_id
+            AND target_p.hospital_id = current_user_hospital_id()
+            AND target_p.is_active = TRUE
+        )
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "Notification recipients updatable for own hospital or user only" ON notification_recipients;
+CREATE POLICY "Notification recipients updatable for own hospital or user only"
+  ON notification_recipients
+  FOR UPDATE
+  TO authenticated
+  USING (
+    is_central_admin()
+    OR (
+      hospital_id = current_user_hospital_id()
+      AND hospital_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.is_active = TRUE)
+      AND (user_id IS NULL OR user_id = auth.uid())
+    )
+  )
+  WITH CHECK (
+    is_central_admin()
+    OR (
+      hospital_id = current_user_hospital_id()
+      AND hospital_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth.uid() AND p.is_active = TRUE)
+      AND (
+        user_id IS NULL
+        OR EXISTS (
+          SELECT 1 FROM profiles target_p
+          WHERE target_p.id = notification_recipients.user_id
+            AND target_p.hospital_id = current_user_hospital_id()
+            AND target_p.is_active = TRUE
+        )
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "Notification recipients deletable only by central admin" ON notification_recipients;
+CREATE POLICY "Notification recipients deletable only by central admin"
+  ON notification_recipients
+  FOR DELETE
+  TO authenticated
+  USING (is_central_admin());
+
 -- 5. Harden all SECURITY DEFINER RPCs with safe search_path & restrict PUBLIC execution
 ALTER FUNCTION is_central_admin() SET search_path = public, pg_temp;
 ALTER FUNCTION current_user_hospital_id() SET search_path = public, pg_temp;
@@ -149,7 +360,26 @@ GRANT EXECUTE ON FUNCTION rpc_admin_approve_transfer(UUID, TEXT) TO authenticate
 GRANT EXECUTE ON FUNCTION rpc_admin_reject_transfer(UUID, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION rpc_source_reject_transfer(UUID, TEXT) TO authenticated;
 
--- 6. Minimum-privilege Network-Shared Medicine Availability RPC
+-- 6. Ensure medicine_batches recall columns exist before network availability RPC
+ALTER TABLE medicine_batches
+  ADD COLUMN IF NOT EXISTS recall_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE medicine_batches
+  ADD COLUMN IF NOT EXISTS recall_reason TEXT;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'chk_medicine_batches_recall_status'
+      AND conrelid = 'medicine_batches'::regclass
+  ) THEN
+    ALTER TABLE medicine_batches
+      ADD CONSTRAINT chk_medicine_batches_recall_status
+      CHECK (recall_status IN ('none', 'under_investigation', 'recalled', 'resolved'));
+  END IF;
+END $$;
+
+-- 7. Minimum-privilege Network-Shared Medicine Availability RPC
 -- Exposes ONLY eligible surplus quantity and earliest valid expiry for active facilities
 -- without exposing private unit_cost, supplier_id, internal movements, or staff data.
 CREATE OR REPLACE FUNCTION rpc_get_network_medicine_availability(p_medicine_id UUID)
