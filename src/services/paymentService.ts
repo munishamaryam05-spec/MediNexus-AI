@@ -19,8 +19,21 @@ export function isDemoTestPaymentMode(): boolean {
   );
 }
 
-export function isPaymentModuleEnabled(): boolean {
-  return Boolean(supabase) && (DATA_MODE === 'supabase' || isDemoTestPaymentMode());
+export function isPaymentModuleEnabled(
+  dataMode: string = DATA_MODE,
+  enableTestPayments: unknown = import.meta.env.VITE_ENABLE_TEST_PAYMENTS,
+  hasSupabaseClient: boolean = Boolean(supabase)
+): boolean {
+  const isLivePaymentEnabled =
+    DATA_MODE === 'supabase' &&
+    dataMode === 'supabase' &&
+    enableTestPayments === 'true' &&
+    hasSupabaseClient;
+  const isDemoEnabled =
+    dataMode === 'demo' &&
+    enableTestPayments === 'true' &&
+    hasSupabaseClient;
+  return isLivePaymentEnabled || isDemoEnabled;
 }
 
 export async function fetchPaymentTransactions(client: SupabaseClient): Promise<PaymentTransaction[]> {
@@ -74,7 +87,7 @@ export async function initiatePurchaseOrderPayment(
   if (!isPaymentModuleEnabled() || !supabase) {
     return {
       ok: false,
-      error: 'Payments are disabled in Demo Mode. Enable VITE_ENABLE_TEST_PAYMENTS=true or Supabase mode with Razorpay Test Mode secrets.',
+      error: 'Razorpay payments are disabled (VITE_ENABLE_TEST_PAYMENTS is not enabled).',
     };
   }
 

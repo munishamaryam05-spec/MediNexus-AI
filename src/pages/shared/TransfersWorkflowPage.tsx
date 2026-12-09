@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, Plus, Send, Truck, XCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useData } from '@/contexts/DataContext';
 import { TransferStatusBadge } from '@/components/StatusBadge';
 import { findNetworkMedicineSources } from '@/services/networkSearchEngine';
+import { NetworkMedicineSource } from '@/types';
 import { formatDate, formatDateTime } from '@/utils/formatters';
 
 interface TransfersWorkflowPageProps {
@@ -13,12 +14,14 @@ interface TransfersWorkflowPageProps {
 export const TransfersWorkflowPage: React.FC<TransfersWorkflowPageProps> = ({ mode }) => {
   const { user } = useAuth();
   const {
+    isLive,
     hospitals,
     medicines,
     batches,
     consumptionRecords,
     purchaseOrders,
     transfers,
+    searchNetworkDonors,
     createTransferRequest,
     approveTransferBySource,
     rejectTransferBySource,
@@ -37,26 +40,70 @@ export const TransfersWorkflowPage: React.FC<TransfersWorkflowPageProps> = ({ mo
   };
 
   const [showNewModal, setShowNewModal] = useState(false);
-  const [selectedMedId, setSelectedMedId] = useState('med-1');
+  const [selectedMedId, setSelectedMedId] = useState(medicines[0]?.id ?? 'med-1');
   const [selectedSourceId, setSelectedSourceId] = useState('hosp-b');
+  const [liveNetworkSources, setLiveNetworkSources] = useState<NetworkMedicineSource[]>([]);
+  const [loadingDonors, setLoadingDonors] = useState(false);
+  const [donorError, setDonorError] = useState<string | null>(null);
   const [qty, setQty] = useState(120);
   const [priority, setPriority] = useState<'emergency' | 'high' | 'normal'>('emergency');
   const [reason, setReason] = useState('Critical ICU shortage (<3 days remaining).');
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const networkSources = useMemo(
+  useEffect(() => {
+    if (medicines.length > 0 && !medicines.some((m) => m.id === selectedMedId)) {
+      setSelectedMedId(medicines[0].id);
+    }
+  }, [medicines, selectedMedId]);
+
+  const demoNetworkSources = useMemo(
     () =>
-      findNetworkMedicineSources(
-        selectedMedId,
-        hospitalId,
-        hospitals,
-        medicines,
-        batches,
-        consumptionRecords,
-        purchaseOrders
-      ),
-    [selectedMedId, hospitalId, hospitals, medicines, batches, consumptionRecords, purchaseOrders]
+      isLive
+        ? []
+        : findNetworkMedicineSources(
+            selectedMedId,
+            hospitalId,
+            hospitals,
+            medicines,
+            batches,
+            consumptionRecords,
+            purchaseOrders
+          ),
+    [isLive, selectedMedId, hospitalId, hospitals, medicines, batches, consumptionRecords, purchaseOrders]
   );
+
+  useEffect(() => {
+    if (!isLive || !showNewModal || !selectedMedId) return;
+    let cancelled = false;
+    setLoadingDonors(true);
+    setDonorError(null);
+    searchNetworkDonors(selectedMedId, hospitalId)
+      .then((rows) => {
+        if (cancelled) return;
+        setLiveNetworkSources(rows);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLiveNetworkSources([]);
+        setDonorError(err instanceof Error ? err.message : 'Failed to query network donors.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDonors(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isLive, showNewModal, selectedMedId, hospitalId, searchNetworkDonors]);
+
+  const networkSources = isLive ? liveNetworkSources : demoNetworkSources;
+
+  useEffect(() => {
+    if (networkSources.length === 0) {
+      setSelectedSourceId('');
+    } else if (!networkSources.some((s) => s.hospital_id === selectedSourceId)) {
+      setSelectedSourceId(networkSources[0].hospital_id);
+    }
+  }, [networkSources, selectedSourceId]);
 
   const filteredTransfers = useMemo(() => {
     switch (mode) {
@@ -82,6 +129,10 @@ export const TransfersWorkflowPage: React.FC<TransfersWorkflowPageProps> = ({ mo
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedSourceId) {
+      setFeedback('Blocked: No verified donor hospital has safe transferable stock for this medicine.');
+      return;
+    }
     const res = createTransferRequest(
       {
         requestingHospitalId: hospitalId,
@@ -275,14 +326,22 @@ export const TransfersWorkflowPage: React.FC<TransfersWorkflowPageProps> = ({ mo
               <select
                 value={selectedSourceId}
                 onChange={(e) => setSelectedSourceId(e.target.value)}
-                className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white"
+                disabled={loadingDonors || networkSources.length === 0}
+                className="w-full px-3 py-1.5 border border-slate-300 rounded bg-white disabled:bg-slate-100"
               >
-                {networkSources.map((s) => (
-                  <option key={s.hospital_id} value={s.hospital_id}>
-                    {s.hospital_name} — Safe Transferable: {s.max_safe_transferable_qty} (Avail: {s.available_stock})
-                  </option>
-                ))}
+                {loadingDonors ? (
+                  <option value="">Searching verified donor hospitals...</option>
+                ) : networkSources.length === 0 ? (
+                  <option value="">No verified donor hospitals have safe transferable stock</option>
+                ) : (
+                  networkSources.map((s) => (
+                    <option key={s.hospital_id} value={s.hospital_id}>
+                      {s.hospital_name} ({s.hospital_city}) — Safe Transferable: {s.max_safe_transferable_qty}
+                    </option>
+                  ))
+                )}
               </select>
+              {donorError && <p className="text-xs text-red-600 mt-1">{donorError}</p>}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>

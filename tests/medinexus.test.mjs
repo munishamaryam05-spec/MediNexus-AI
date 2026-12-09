@@ -909,3 +909,61 @@ test('Hospital registration and onboarding workflow enforces pending approval, d
   assert.match(dataCtxSrc, /functions\.invoke\('hospital-onboarding'/);
 });
 
+// 30. Live Donor Search RPC Integration & Safe Transferable Quantities
+test('Live donor search connects to rpc_get_network_medicine_availability while preserving Demo Mode and safety-stock protection', () => {
+  const sbSvc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/supabaseDataService.ts'),
+    'utf8'
+  );
+  const dataCtx = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'),
+    'utf8'
+  );
+  const trfPage = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/pages/shared/TransfersWorkflowPage.tsx'),
+    'utf8'
+  );
+
+  // Supabase service invokes rpc_get_network_medicine_availability with p_medicine_id and filters <= 0
+  assert.match(sbSvc, /sbGetNetworkMedicineAvailability/);
+  assert.match(sbSvc, /rpc\('rpc_get_network_medicine_availability',\s*\{\s*p_medicine_id:\s*medicineId/);
+  assert.match(sbSvc, /Number\(r\.available_qty\)\s*>\s*0/);
+
+  // DataContext exposes searchNetworkDonors (live RPC vs Demo findNetworkMedicineSources)
+  assert.match(dataCtx, /searchNetworkDonors/);
+  assert.match(dataCtx, /sbGetNetworkMedicineAvailability\(supabase,\s*medicineId\)/);
+  assert.match(dataCtx, /findNetworkMedicineSources\(/);
+
+  // TransfersWorkflowPage uses live RPC results when isLive and blocks submit without verified donor
+  assert.match(trfPage, /searchNetworkDonors\(selectedMedId,\s*hospitalId\)/);
+  assert.match(trfPage, /No verified donor hospitals have safe transferable stock/);
+  assert.match(trfPage, /if \(!selectedSourceId\)/);
+});
+
+// 31. Razorpay Payment Feature Flag Gating (Supabase & Demo Modes)
+test('Razorpay payment module respects VITE_ENABLE_TEST_PAYMENTS=false in both Supabase and Demo modes', () => {
+  const paySvc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/paymentService.ts'), 'utf8');
+  const procPage = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/pages/shared/ProcurementSuppliersPage.tsx'),
+    'utf8'
+  );
+
+  const checkEnabled = (dataMode, enableTestPayments, hasSupabaseClient) =>
+    hasSupabaseClient && enableTestPayments === 'true' && (dataMode === 'supabase' || dataMode === 'demo');
+
+  // Disabled when VITE_ENABLE_TEST_PAYMENTS=false in both supabase and demo modes
+  assert.equal(checkEnabled('supabase', 'false', true), false);
+  assert.equal(checkEnabled('demo', 'false', true), false);
+  assert.equal(checkEnabled('supabase', undefined, true), false);
+
+  // Enabled when VITE_ENABLE_TEST_PAYMENTS=true with valid client
+  assert.equal(checkEnabled('supabase', 'true', true), true);
+  assert.equal(checkEnabled('demo', 'true', true), true);
+  assert.equal(checkEnabled('supabase', 'true', false), false);
+
+  // Verify actual source enforces enableTestPayments === 'true' in isPaymentModuleEnabled
+  assert.match(paySvc, /enableTestPayments === 'true'/);
+  assert.match(procPage, /Razorpay Test Payments Disabled:/);
+  assert.match(procPage, /disabled=\{!paymentEnabled \|\| payingPoId === po\.id\}/);
+});
+

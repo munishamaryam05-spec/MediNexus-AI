@@ -8,6 +8,7 @@ import {
   Medicine,
   MedicineBatch,
   MedicineRequestRecord,
+  NetworkMedicineSource,
   PaymentTransaction,
   Profile,
   PurchaseOrder,
@@ -455,4 +456,46 @@ export async function sbRpcReceiveTransfer(
     }),
     'rpc_receive_transfer'
   );
+}
+
+export async function sbGetNetworkMedicineAvailability(
+  client: SupabaseClient,
+  medicineId: string
+): Promise<NetworkMedicineSource[]> {
+  if (!medicineId) return [];
+  const rows = assertOk(
+    await client.rpc('rpc_get_network_medicine_availability', {
+      p_medicine_id: medicineId,
+    }),
+    'rpc_get_network_medicine_availability'
+  ) as Array<{
+    hospital_id: string;
+    hospital_name: string;
+    hospital_city: string;
+    medicine_id: string;
+    available_qty: number | string;
+    earliest_valid_expiry: string | null;
+  }>;
+
+  return (rows ?? [])
+    .filter((r) => Number(r.available_qty) > 0)
+    .map((r) => {
+      const safeQty = Math.max(0, Number(r.available_qty));
+      return {
+        hospital_id: String(r.hospital_id),
+        hospital_name: String(r.hospital_name),
+        hospital_city: String(r.hospital_city),
+        medicine_id: String(r.medicine_id),
+        total_on_hand: safeQty,
+        reserved_stock: 0,
+        safety_stock: 0,
+        available_stock: safeQty,
+        avg_daily_consumption: 0,
+        days_of_stock_remaining: null,
+        max_safe_transferable_qty: safeQty,
+        earliest_valid_expiry: r.earliest_valid_expiry ? String(r.earliest_valid_expiry) : null,
+        batches: [],
+      };
+    })
+    .sort((a, b) => b.max_safe_transferable_qty - a.max_safe_transferable_qty);
 }

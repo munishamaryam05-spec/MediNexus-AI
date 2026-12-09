@@ -8,6 +8,7 @@ import {
   isDemoTestPaymentMode,
   isPaymentModuleEnabled,
 } from '@/services/paymentService';
+import { DATA_MODE } from '@/integrations/supabase/client';
 import { PaymentTransaction } from '@/types';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils/formatters';
 import { canInitiatePurchaseOrderPayment } from '@/utils/permissions';
@@ -203,8 +204,12 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
       )}
       {!paymentEnabled ? (
         <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-800">
-          <strong>Razorpay Test Payments Disabled in Demo Mode:</strong> Payments require{' '}
-          <span className="font-mono">VITE_DATA_MODE=supabase</span> or <span className="font-mono">VITE_ENABLE_TEST_PAYMENTS=true</span> with server-side Razorpay Test Mode secrets. No simulated payments or fake receipts are generated.
+          <strong>
+            {DATA_MODE === 'supabase'
+              ? 'Razorpay Test Payments Disabled:'
+              : 'Razorpay Test Payments Disabled in Demo Mode:'}
+          </strong>{' '}
+          Purchase order payments require <span className="font-mono">VITE_ENABLE_TEST_PAYMENTS=true</span> with deployed server-side Razorpay Test Mode Edge Functions and secrets. No simulated payments or fake receipts are generated.
         </div>
       ) : demoTestPayments ? (
         <div className="p-3 rounded bg-[#EAF4F2] border border-[#087F75]/30 text-xs text-[#142C49]">
@@ -357,7 +362,7 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
                       <button
                         type="button"
                         disabled={!paymentEnabled || payingPoId === po.id}
-                        title={!paymentEnabled ? 'Payments disabled in Demo Mode' : 'Pay via Razorpay Test Mode'}
+                        title={!paymentEnabled ? 'Payments disabled (VITE_ENABLE_TEST_PAYMENTS=false)' : 'Pay via Razorpay Test Mode'}
                         onClick={async () => {
                           if (payingPoId) return;
                           setPaymentError(null);

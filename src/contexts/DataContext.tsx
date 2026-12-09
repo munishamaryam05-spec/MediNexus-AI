@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { SupabaseClient } from '@supabase/supabase-js';
+import { useAuth } from '@/contexts/AuthContext';
 import {
   AppNotification,
   AuditLog,
@@ -10,6 +11,7 @@ import {
   Medicine,
   MedicineBatch,
   MedicineRequestRecord,
+  NetworkMedicineSource,
   PaymentTransaction,
   Profile,
   PurchaseOrder,
@@ -37,9 +39,11 @@ import {
 import { DATA_MODE, supabase } from '@/integrations/supabase/client';
 import { computeStockoutPrediction } from '@/services/predictionEngine';
 import { computeExpiryRisks } from '@/services/expiryEngine';
+import { findNetworkMedicineSources } from '@/services/networkSearchEngine';
 import {
   fetchAllSupabaseData,
   sbCreateTransferRequest,
+  sbGetNetworkMedicineAvailability,
   sbInsertAuditLog,
   sbRpcAdminApproveTransfer,
   sbRpcAdminRejectTransfer,
@@ -58,6 +62,7 @@ interface ActorInfo {
 }
 
 interface DataContextValue {
+  isLive: boolean;
   loading: boolean;
   error: string | null;
   refreshData: () => Promise<void>;
@@ -116,6 +121,7 @@ interface DataContextValue {
   ) => void;
 
   // Redistribution workflow
+  searchNetworkDonors: (medicineId: string, excludingHospitalId: string | null) => Promise<NetworkMedicineSource[]>;
   createTransferRequest: (
     params: {
       requestingHospitalId: string;
@@ -255,11 +261,12 @@ function loadDemoInventory(): {
 }
 
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useAuth();
   const isLive = DATA_MODE === 'supabase' && Boolean(supabase);
   const savedDemo = !isLive ? loadDemoInventory() : null;
   const savedFacilities = !isLive ? loadDemoFacilities() : null;
 
-  const [loading, setLoading] = useState<boolean>(isLive);
+  const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const [hospitals, setHospitals] = useState<Hospital[]>(
@@ -289,6 +296,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshData = useCallback(async () => {
     if (!isLive || !supabase) return;
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session) {
+      setError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -316,10 +329,28 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [isLive]);
 
   useEffect(() => {
-    if (isLive) {
-      void refreshData();
+    if (!isLive) return;
+    if (!user) {
+      setError(null);
+      setLoading(false);
+      setHospitals([]);
+      setMedicines([]);
+      setBatches([]);
+      setMovements([]);
+      setConsumptionRecords([]);
+      setSuppliers([]);
+      setSupplierMedicines([]);
+      setPurchaseOrders([]);
+      setMedicineRequests([]);
+      setTransfers([]);
+      setNotifications([]);
+      setAuditLogs([]);
+      setProfiles([]);
+      setPaymentTransactions([]);
+      return;
     }
-  }, [isLive, refreshData]);
+    void refreshData();
+  }, [isLive, user, refreshData]);
 
   useEffect(() => {
     if (isLive) return;
@@ -345,7 +376,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useSupabaseRealtime(() => {
     void refreshData();
-  }, isLive);
+  }, isLive && Boolean(user));
 
   const runLiveTask = (fn: (sb: SupabaseClient) => Promise<void>) => {
     if (!supabase) return;
@@ -855,6 +886,25 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
 
+
+  const searchNetworkDonors = useCallback(
+    async (medicineId: string, excludingHospitalId: string | null): Promise<NetworkMedicineSource[]> => {
+      if (!medicineId) return [];
+      if (isLive && supabase) {
+        return sbGetNetworkMedicineAvailability(supabase, medicineId);
+      }
+      return findNetworkMedicineSources(
+        medicineId,
+        excludingHospitalId,
+        hospitals,
+        medicines,
+        batches,
+        consumptionRecords,
+        purchaseOrders
+      );
+    },
+    [isLive, hospitals, medicines, batches, consumptionRecords, purchaseOrders]
+  );
 
   const createTransferRequest: DataContextValue['createTransferRequest'] = (params, actor) => {
     if (params.requestingHospitalId === params.sourceHospitalId) {
@@ -1934,6 +1984,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   return (
     <DataContext.Provider
       value={{
+        isLive,
         loading,
         error,
         refreshData,
@@ -1961,6 +2012,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         adjustStock,
         setBatchRecallStatus,
         resetDemoInventory,
+        searchNetworkDonors,
         createTransferRequest,
         approveTransferBySource,
         rejectTransferBySource,
