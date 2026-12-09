@@ -280,6 +280,23 @@ export interface PurchaseOrder {
   notes?: string;
 }
 
+export interface MedicineRequestItem {
+  id: string;
+  request_id: string;
+  medicine_id: string;
+  quantity: number;
+}
+
+export interface MedicineRequestRecord {
+  id: string;
+  hospital_id: string;
+  requested_by: string;
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  status: 'open' | 'fulfilled' | 'converted_to_po' | 'cancelled';
+  items: MedicineRequestItem[];
+  created_at: string;
+}
+
 export interface TransferStatusHistoryEntry {
   status: TransferStatus;
   actor_name: string;

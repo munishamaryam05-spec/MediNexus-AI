@@ -3,7 +3,11 @@ import { AlertTriangle, CheckCircle2, CreditCard, FileText, RefreshCw, ShoppingC
 import { useAuth } from '@/contexts/AuthContext';
 import { useData } from '@/contexts/DataContext';
 import { findNetworkMedicineSources } from '@/services/networkSearchEngine';
-import { initiatePurchaseOrderPayment, isPaymentModuleEnabled } from '@/services/paymentService';
+import {
+  initiatePurchaseOrderPayment,
+  isDemoTestPaymentMode,
+  isPaymentModuleEnabled,
+} from '@/services/paymentService';
 import { PaymentTransaction } from '@/types';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils/formatters';
 import { canInitiatePurchaseOrderPayment } from '@/utils/permissions';
@@ -25,6 +29,7 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
     consumptionRecords,
     createPurchaseOrder,
     approvePurchaseOrder,
+    recordVerifiedDemoPayment,
     refreshData,
   } = useData();
 
@@ -41,6 +46,7 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
   const [payingPoId, setPayingPoId] = useState<string | null>(null);
   const [receiptTx, setReceiptTx] = useState<PaymentTransaction | null>(null);
   const paymentEnabled = isPaymentModuleEnabled();
+  const demoTestPayments = isDemoTestPaymentMode();
   const canPay = !isAdminScope && canInitiatePurchaseOrderPayment(user?.role);
   const myHospitalName = hospitals.find((h) => h.id === hospitalId)?.name ?? 'Hospital';
 
@@ -195,12 +201,16 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
           <button onClick={() => setPaymentError(null)} className="underline">Dismiss</button>
         </div>
       )}
-      {!paymentEnabled && (
+      {!paymentEnabled ? (
         <div className="p-3 rounded bg-amber-50 border border-amber-200 text-xs text-amber-800">
           <strong>Razorpay Test Payments Disabled in Demo Mode:</strong> Payments require{' '}
-          <span className="font-mono">VITE_DATA_MODE=supabase</span> and server-side Razorpay Test Mode secrets. No simulated payments or fake receipts are generated.
+          <span className="font-mono">VITE_DATA_MODE=supabase</span> or <span className="font-mono">VITE_ENABLE_TEST_PAYMENTS=true</span> with server-side Razorpay Test Mode secrets. No simulated payments or fake receipts are generated.
         </div>
-      )}
+      ) : demoTestPayments ? (
+        <div className="p-3 rounded bg-[#EAF4F2] border border-[#087F75]/30 text-xs text-[#142C49]">
+          <strong className="text-[#087F75]">RAZORPAY TEST MODE – DEMO:</strong> Real Razorpay Test Checkout is enabled for allowlisted demo Purchase Orders (<span className="font-mono">rzp_test_*</span> only). Demo payment status is local to this session and is <strong>not</strong> a persisted real procurement payment or supplier settlement.
+        </div>
+      ) : null}
 
       {/* Recommendations */}
       <div className="bg-white border border-slate-200 rounded-md shadow-card overflow-x-auto">
@@ -367,6 +377,8 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
                           setPayingPoId(null);
                           if (!res.ok && res.error) {
                             setPaymentError(res.error);
+                          } else if (res.ok && res.verifiedTransaction) {
+                            recordVerifiedDemoPayment(res.verifiedTransaction);
                           } else if (res.ok) {
                             await refreshData();
                           }
@@ -400,7 +412,7 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div className="font-bold text-sm text-[#142C49] flex items-center gap-2">
             <CreditCard className="w-4 h-4 text-[#087F75]" />
-            Razorpay Test Payment Transactions ({scopedPayments.length})
+            {demoTestPayments ? 'RAZORPAY TEST MODE – DEMO Transactions' : 'Razorpay Test Payment Transactions'} ({scopedPayments.length})
           </div>
           <span className="text-[11px] text-slate-500">
             Collected to MediNexus AI Platform Merchant Account (Test Mode) • Supplier payouts/Route excluded
@@ -457,11 +469,20 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-md border border-slate-200 shadow-elevated max-w-md w-full p-5 space-y-3 text-xs">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-              <h3 className="text-sm font-bold text-[#142C49]">Payment Transaction Receipt (Test Mode)</h3>
+              <h3 className="text-sm font-bold text-[#142C49]">
+                {demoTestPayments || receiptTx.id.startsWith('demo-tx-')
+                  ? 'RAZORPAY TEST MODE – DEMO Receipt'
+                  : 'Payment Transaction Receipt (Test Mode)'}
+              </h3>
               <button type="button" onClick={() => setReceiptTx(null)} className="text-slate-500 underline">
                 Close
               </button>
             </div>
+            {(demoTestPayments || receiptTx.id.startsWith('demo-tx-')) && (
+              <div className="p-2 rounded bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                <strong>RAZORPAY TEST MODE – DEMO:</strong> Local demo session receipt only — not a persisted real procurement payment or supplier settlement.
+              </div>
+            )}
             <div className="space-y-1.5">
               <div><strong>Transaction UUID:</strong> <span className="font-mono">{receiptTx.id}</span></div>
               <div><strong>Razorpay Order ID:</strong> <span className="font-mono">{receiptTx.razorpay_order_id ?? 'N/A'}</span></div>

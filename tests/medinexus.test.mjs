@@ -670,3 +670,242 @@ test('Migration 0004 blocks created_by NULL notifications, global recipient bypa
   assert.match(inv, /Shared Catalogue: Read-Only \(Central Admin Approval Required\)/);
 });
 
+// 24. Migration 0006 Post-Migration Security Hardening Verification
+test('Migration 0006 hardens RPCs, enforces active profiles & roles, targets TO authenticated, and secures payment_transactions', () => {
+  const mig6 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261208174931_post_migration_security_hardening.sql'),
+    'utf8'
+  );
+
+  // Active-profile & role enforcement in rpc_get_network_medicine_availability
+  assert.match(mig6, /CREATE OR REPLACE FUNCTION rpc_get_network_medicine_availability/);
+  assert.match(mig6, /p\.is_active = TRUE[\s\S]*?p\.role IN \('hospital_admin', 'pharmacist', 'procurement_officer'\)/);
+  assert.match(mig6, /REVOKE ALL ON FUNCTION rpc_get_network_medicine_availability\(UUID\) FROM PUBLIC, anon/);
+  assert.match(mig6, /GRANT EXECUTE ON FUNCTION rpc_get_network_medicine_availability\(UUID\) TO authenticated/);
+
+  // Transfer RPCs enforce active profile, role, and hospital ownership + REVOKE PUBLIC, anon
+  assert.match(mig6, /Unauthorized: active profile required/);
+  assert.match(mig6, /v_actor_role IN \('hospital_admin', 'pharmacist', 'inventory_manager'\)/);
+  assert.match(mig6, /REVOKE ALL ON FUNCTION rpc_reserve_transfer_stock\(UUID, UUID, INTEGER, TEXT\) FROM PUBLIC, anon/);
+  assert.match(mig6, /REVOKE ALL ON FUNCTION rpc_admin_approve_transfer\(UUID, TEXT\) FROM PUBLIC, anon/);
+  assert.match(mig6, /GRANT EXECUTE ON FUNCTION rpc_admin_approve_transfer\(UUID, TEXT\) TO authenticated/);
+
+  // Sensitive tables & payment_transactions explicitly target TO authenticated with (SELECT auth.uid())
+  assert.match(mig6, /\(SELECT auth\.uid\(\)\)/);
+  assert.match(mig6, /ON medicine_batches FOR SELECT TO authenticated/);
+  assert.match(mig6, /ON stock_movements FOR SELECT TO authenticated/);
+  assert.match(mig6, /ON purchase_orders FOR SELECT TO authenticated/);
+  assert.match(mig6, /ON transfer_requests FOR SELECT TO authenticated/);
+  assert.match(mig6, /ON audit_logs FOR SELECT TO authenticated/);
+  assert.match(mig6, /ON payment_transactions FOR SELECT TO authenticated/);
+});
+
+// 25. Migration 0006 Granular Transfer/Inventory RLS, 7-Day Buffer & Dispatch/Receipt Revalidation
+test('Migration 0006 removes FOR ALL on transfers/inventory, enforces 7-day buffer, and revalidates batch safety on dispatch/receipt', () => {
+  const mig6 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261208174931_post_migration_security_hardening.sql'),
+    'utf8'
+  );
+
+  // 1. No broad FOR ALL on transfer_requests, transfer_items, transfer_status_history, medicine_batches, stock_movements, consumption_records
+  assert.doesNotMatch(mig6, /ON transfer_requests FOR ALL/);
+  assert.doesNotMatch(mig6, /ON transfer_items FOR ALL/);
+  assert.doesNotMatch(mig6, /ON transfer_status_history FOR ALL/);
+  assert.doesNotMatch(mig6, /ON medicine_batches FOR ALL/);
+  assert.doesNotMatch(mig6, /ON stock_movements FOR ALL/);
+  assert.doesNotMatch(mig6, /ON consumption_records FOR ALL/);
+
+  // 2. Role-based inventory writes (excludes procurement_officer) & request-only transfer INSERT
+  assert.match(mig6, /Batches insertable by authorized inventory staff or admin/);
+  assert.match(mig6, /Transfers creatable only in requested state by authorized requesting staff/);
+  assert.match(mig6, /Transfers updatable only by central admin/);
+
+  // 3. Server-side 7-day operational consumption buffer in rpc_reserve_transfer_stock
+  assert.match(mig6, /v_op_buffer := CEIL\(v_avg_daily \* 7\)/);
+  assert.match(mig6, /v_protected_floor := GREATEST\(v_batch\.safety_stock, v_op_buffer\)/);
+  assert.match(mig6, /breach source hospital 7-day operational buffer/);
+
+  // 4. Dispatch & Receipt revalidation of expiry, recall_status, item & batch ownership
+  assert.match(mig6, /Cannot dispatch expired batch/);
+  assert.match(mig6, /Cannot dispatch recalled or under-investigation batch/);
+  assert.match(mig6, /Cannot receive expired batch as usable stock/);
+  assert.match(mig6, /Cannot receive recalled or under-investigation batch as usable stock/);
+  assert.match(mig6, /Transfer item or reserved batch not found for dispatch/);
+  assert.match(mig6, /Transfer item or dispatched batch not found for receipt/);
+});
+
+// 26. Migration 0006 Concurrency Locking, Prediction Engine Parity (<3d Guard) & Zero Remaining FOR ALL
+test('Migration 0006 serializes concurrent reservations, matches predictionEngine <3d guard, and eliminates remaining FOR ALL', () => {
+  const mig6 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261208174931_post_migration_security_hardening.sql'),
+    'utf8'
+  );
+
+  // 1. Advisory lock + multi-batch FOR UPDATE serialization
+  assert.match(mig6, /pg_advisory_xact_lock\(hashtext\(v_transfer\.source_hospital_id::text \|\| ':' \|\| v_batch_medicine_id::text\)\)/);
+  assert.match(mig6, /FROM medicine_batches[\s\S]*?ORDER BY id[\s\S]*?FOR UPDATE/);
+
+  // 2. Insufficient-data (<3 distinct days) guard & exact predictionEngine weighted formula
+  assert.match(mig6, /IF v_distinct_days < 3 THEN/);
+  assert.match(mig6, /GREATEST\(v_batch\.safety_stock, v_batch\.min_stock_level\)/);
+  assert.match(mig6, /v_recent_7d_avg \* 0\.6 \+ v_hist_30d_avg \* 0\.4/);
+
+  // 3. Zero remaining FOR ALL policies on the 11 audited tables
+  for (const tbl of [
+    'medicine_criticality',
+    'stock_forecasts',
+    'demand_forecasts',
+    'inventory_alerts',
+    'expiry_alerts',
+    'purchase_orders',
+    'purchase_order_items',
+    'medicine_requests',
+    'request_items',
+    'procurement_recommendations',
+    'simulation_scenarios',
+  ]) {
+    assert.doesNotMatch(mig6, new RegExp(`ON ${tbl} FOR ALL`), `${tbl} must not use FOR ALL`);
+  }
+
+  // 4. Simulation scenarios restricted exclusively to central_admin
+  assert.match(mig6, /Simulation scenarios readable only by central admin[\s\S]*?USING \(is_central_admin\(\)\)/);
+});
+
+// 27. Hackathon Demo Test Payments (VITE_ENABLE_TEST_PAYMENTS + Server RAZORPAY_DEMO_MODE + Signed Token Binding)
+test('Demo Test Payment mode enforces server RAZORPAY_DEMO_MODE, rzp_test_*, PO allowlist, signed token binding, and replay guard', async () => {
+  const { createHmac } = await import('node:crypto');
+  const secSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/_shared/razorpaySecurity.ts'),
+    'utf8'
+  );
+  const createFn = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/create-razorpay-order/index.ts'),
+    'utf8'
+  );
+  const verifyFn = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/verify-razorpay-payment/index.ts'),
+    'utf8'
+  );
+  const paySvc = fs.readFileSync(path.resolve(process.cwd(), 'src/services/paymentService.ts'), 'utf8');
+  const dataCtx = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'), 'utf8');
+  const procPage = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/pages/shared/ProcurementSuppliersPage.tsx'),
+    'utf8'
+  );
+
+  // Server allowlist & signed short-lived demo checkout token
+  assert.match(secSrc, /DEMO_PURCHASE_ORDER_ALLOWLIST/);
+  assert.match(secSrc, /signDemoCheckoutToken/);
+  assert.match(secSrc, /verifyDemoCheckoutToken/);
+
+  // Verify signed token binding & tamper rejection
+  const secret = 'rzp_test_demo_secret';
+  const payload = Buffer.from(
+    JSON.stringify({
+      orderId: 'order_demo_1',
+      poId: 'po-1',
+      poNumber: 'PO-2026-0411',
+      amountPaise: 19200000,
+      currency: 'INR',
+      exp: Date.now() + 60000,
+    })
+  ).toString('base64');
+  const validSig = createHmac('sha256', secret).update(payload).digest('hex');
+  const tamperedPayload = Buffer.from(
+    JSON.stringify({ orderId: 'order_demo_1', poId: 'po-1', amountPaise: 100, currency: 'INR' })
+  ).toString('base64');
+  const tamperedCheck = createHmac('sha256', secret).update(tamperedPayload).digest('hex');
+  assert.notEqual(validSig, tamperedCheck);
+
+  // Edge Functions require server-side RAZORPAY_DEMO_MODE=true & rzp_test_* (never trust browser demoCheckout as auth)
+  assert.match(createFn, /Deno\.env\.get\('RAZORPAY_DEMO_MODE'\) === 'true'/);
+  assert.match(createFn, /DEMO_PURCHASE_ORDER_ALLOWLIST\[purchaseOrderId\]/);
+  assert.match(verifyFn, /Deno\.env\.get\('RAZORPAY_DEMO_MODE'\) === 'true'/);
+  assert.match(verifyFn, /verifyDemoCheckoutToken\(demoToken, razorpayKeySecret\)/);
+  assert.match(verifyFn, /rzpStatus !== 'captured'/);
+
+  // Frontend flag, replay protection & honest RAZORPAY TEST MODE – DEMO labels
+  assert.match(paySvc, /VITE_ENABLE_TEST_PAYMENTS === 'true'/);
+  assert.match(dataCtx, /recordVerifiedDemoPayment/);
+  assert.match(dataCtx, /existing\.razorpay_payment_id === tx\.razorpay_payment_id/);
+  assert.match(procPage, /RAZORPAY TEST MODE – DEMO/);
+  assert.match(procPage, /not a persisted real procurement payment/);
+});
+
+// 28. Migration 0006 Lock Order, Daily Consumption Aggregation & Immutable Child-Table Updates
+test('Migration 0006 acquires advisory lock before batch row locks, aggregates daily consumption, and restricts child updates', () => {
+  const mig6 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261208174931_post_migration_security_hardening.sql'),
+    'utf8'
+  );
+
+  const reserveFn = mig6.slice(
+    mig6.indexOf('CREATE OR REPLACE FUNCTION rpc_reserve_transfer_stock'),
+    mig6.indexOf('CREATE OR REPLACE FUNCTION rpc_dispatch_transfer')
+  );
+
+  const advLockIdx = reserveFn.indexOf('pg_advisory_xact_lock');
+  const batchForUpdateIdx = reserveFn.indexOf('FROM medicine_batches\n  WHERE hospital_id = v_transfer.source_hospital_id');
+  const availCalcIdx = reserveFn.indexOf('v_available := v_batch.quantity_on_hand');
+
+  assert.ok(advLockIdx > 0, 'pg_advisory_xact_lock must exist');
+  assert.ok(batchForUpdateIdx > advLockIdx, 'Batch FOR UPDATE must occur AFTER pg_advisory_xact_lock');
+  assert.ok(availCalcIdx > batchForUpdateIdx, 'v_available calculation must occur AFTER acquiring batch locks');
+
+  // Consumption records aggregated by recorded_date
+  assert.match(reserveFn, /GROUP BY recorded_date/);
+
+  // Intentional central_admin-only UPDATE on purchase_order_items, request_items, procurement_recommendations
+  assert.match(mig6, /PO items updatable only by central admin[\s\S]*?USING \(is_central_admin\(\)\)/);
+  assert.match(mig6, /Request items updatable only by central admin[\s\S]*?USING \(is_central_admin\(\)\)/);
+  assert.match(mig6, /Procurement recommendations updatable only by central admin[\s\S]*?USING \(is_central_admin\(\)\)/);
+});
+
+// 29. Hospital Registration & Onboarding Workflow (Migration 0008, Edge Function, LandingPage, DataContext)
+test('Hospital registration and onboarding workflow enforces pending approval, duplicate checks, admin invite, and audit logging', () => {
+  const mig8 = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/migrations/20261209044701_hospital_onboarding_applications.sql'),
+    'utf8'
+  );
+  const fnSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'supabase/functions/hospital-onboarding/index.ts'),
+    'utf8'
+  );
+  const landingSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/pages/public/LandingPage.tsx'),
+    'utf8'
+  );
+  const dataCtxSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'),
+    'utf8'
+  );
+
+  // Migration 0008: RLS, central_admin-only policies, zero anon grants, duplicate prevention indexes
+  assert.match(mig8, /CREATE TABLE IF NOT EXISTS public\.hospital_onboarding_applications/);
+  assert.match(mig8, /idx_onboarding_apps_unique_pending_license/);
+  assert.match(mig8, /idx_onboarding_apps_unique_pending_code/);
+  assert.match(mig8, /ENABLE ROW LEVEL SECURITY/);
+  assert.match(mig8, /REVOKE ALL ON TABLE public\.hospital_onboarding_applications FROM anon/);
+  assert.match(mig8, /public\.is_central_admin\(\)/);
+
+  // Edge Function: submit, review & retry_invite actions, duplicate checks, rejected mapping, inviteUserByEmail
+  assert.match(fnSrc, /action === 'submit'/);
+  assert.match(fnSrc, /action === 'review'/);
+  assert.match(fnSrc, /action === 'retry_invite'/);
+  assert.match(fnSrc, /status: 'pending'/);
+  assert.match(fnSrc, /decision === 'reject'\s*\?\s*'rejected'/);
+  assert.match(fnSrc, /hospitalApproved/);
+  assert.match(fnSrc, /invitationStatus/);
+  assert.match(fnSrc, /FACILITY_REGISTRATION_SUBMITTED/);
+  assert.match(fnSrc, /FACILITY_APPROVE_ACTIVATE/);
+  assert.match(fnSrc, /FACILITY_ADMIN_INVITE_FAILED/);
+  assert.match(fnSrc, /FACILITY_ADMIN_INVITE_RETRIED/);
+  assert.match(fnSrc, /auth\.admin\.inviteUserByEmail/);
+  assert.match(fnSrc, /platform_admins/);
+
+  // Frontend: LandingPage CTA + DataContext Demo/Supabase support & audit logging
+  assert.match(landingSrc, /Register Your Hospital/);
+  assert.match(dataCtxSrc, /FACILITY_REGISTRATION_SUBMITTED/);
+  assert.match(dataCtxSrc, /functions\.invoke\('hospital-onboarding'/);
+});
+

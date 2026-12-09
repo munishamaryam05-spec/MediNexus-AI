@@ -152,7 +152,7 @@ export const LandingPage: React.FC = () => {
               onClick={openOnboarding}
               className="hidden sm:inline-flex items-center text-xs font-semibold text-slate-600 hover:text-[#142C49] transition-colors"
             >
-              Register Hospital
+              Register Your Hospital
             </button>
             <Link
               to="/login"

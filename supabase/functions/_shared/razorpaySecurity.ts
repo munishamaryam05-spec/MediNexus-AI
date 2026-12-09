@@ -59,3 +59,80 @@ export async function verifyRazorpayWebhookSignature(
   const expected = await computeHmacSha256Hex(rawBody, webhookSecret);
   return timingSafeEqualHex(expected, webhookSignature.trim().toLowerCase());
 }
+
+// Trusted server-side allowlist of eligible demonstration Purchase Orders (derived from SEED_PURCHASE_ORDERS).
+// Client-supplied amounts are NEVER accepted.
+export interface DemoAllowlistedPo {
+  poId: string;
+  poNumber: string;
+  hospitalId: string;
+  supplierId: string;
+  amountPaise: number;
+  currency: 'INR';
+}
+
+export const DEMO_PURCHASE_ORDER_ALLOWLIST: Record<string, DemoAllowlistedPo> = {
+  'po-1': {
+    poId: 'po-1',
+    poNumber: 'PO-2026-0411',
+    hospitalId: 'hosp-a',
+    supplierId: 'sup-1',
+    amountPaise: 192000 * 100,
+    currency: 'INR',
+  },
+  'po-2': {
+    poId: 'po-2',
+    poNumber: 'PO-2026-0419',
+    hospitalId: 'hosp-a',
+    supplierId: 'sup-3',
+    amountPaise: 370000 * 100,
+    currency: 'INR',
+  },
+  'po-3': {
+    poId: 'po-3',
+    poNumber: 'PO-2026-0422',
+    hospitalId: 'hosp-c',
+    supplierId: 'sup-2',
+    amountPaise: 77500 * 100,
+    currency: 'INR',
+  },
+};
+
+export interface DemoCheckoutTokenPayload {
+  orderId: string;
+  poId: string;
+  poNumber: string;
+  hospitalId: string;
+  supplierId: string;
+  amountPaise: number;
+  currency: 'INR';
+  exp: number;
+}
+
+export async function signDemoCheckoutToken(
+  payload: DemoCheckoutTokenPayload,
+  secret: string
+): Promise<string> {
+  const encodedPayload = btoa(JSON.stringify(payload));
+  const sig = await computeHmacSha256Hex(encodedPayload, secret);
+  return `${encodedPayload}.${sig}`;
+}
+
+export async function verifyDemoCheckoutToken(
+  token: string,
+  secret: string
+): Promise<DemoCheckoutTokenPayload | null> {
+  if (!token || !secret || !token.includes('.')) return null;
+  const [encodedPayload, sig] = token.split('.');
+  if (!encodedPayload || !sig) return null;
+  const expectedSig = await computeHmacSha256Hex(encodedPayload, secret);
+  if (!timingSafeEqualHex(expectedSig, sig.trim().toLowerCase())) return null;
+  try {
+    const parsed = JSON.parse(atob(encodedPayload)) as DemoCheckoutTokenPayload;
+    if (!parsed?.orderId || !parsed?.poId || !parsed?.amountPaise || parsed.currency !== 'INR') return null;
+    if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}

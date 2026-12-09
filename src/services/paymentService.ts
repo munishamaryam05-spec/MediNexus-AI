@@ -11,8 +11,16 @@ declare global {
   }
 }
 
+export function isDemoTestPaymentMode(): boolean {
+  return (
+    DATA_MODE === 'demo' &&
+    import.meta.env.VITE_ENABLE_TEST_PAYMENTS === 'true' &&
+    Boolean(supabase)
+  );
+}
+
 export function isPaymentModuleEnabled(): boolean {
-  return DATA_MODE === 'supabase' && Boolean(supabase);
+  return Boolean(supabase) && (DATA_MODE === 'supabase' || isDemoTestPaymentMode());
 }
 
 export async function fetchPaymentTransactions(client: SupabaseClient): Promise<PaymentTransaction[]> {
@@ -56,18 +64,28 @@ export interface InitiatePaymentParams {
 
 export async function initiatePurchaseOrderPayment(
   params: InitiatePaymentParams
-): Promise<{ ok: boolean; status?: 'paid' | 'failed' | 'pending'; error?: string; transactionId?: string }> {
+): Promise<{
+  ok: boolean;
+  status?: 'paid' | 'failed' | 'pending';
+  error?: string;
+  transactionId?: string;
+  verifiedTransaction?: PaymentTransaction;
+}> {
   if (!isPaymentModuleEnabled() || !supabase) {
     return {
       ok: false,
-      error: 'Payments are disabled in Demo Mode. Enable Supabase mode and Razorpay Test Mode secrets to process test payments.',
+      error: 'Payments are disabled in Demo Mode. Enable VITE_ENABLE_TEST_PAYMENTS=true or Supabase mode with Razorpay Test Mode secrets.',
     };
   }
 
+  const demoCheckout = isDemoTestPaymentMode();
   params.onStatusChange?.('creating_order', 'Validating Purchase Order and creating Razorpay test order...');
 
   const { data: orderData, error: orderErr } = await supabase.functions.invoke('create-razorpay-order', {
-    body: { purchaseOrderId: params.purchaseOrderId },
+    body: {
+      purchaseOrderId: params.purchaseOrderId,
+      ...(demoCheckout ? { demoCheckout: true } : {}),
+    },
   });
 
   if (orderErr || !orderData?.orderId || !orderData?.keyId) {
@@ -97,7 +115,7 @@ export async function initiatePurchaseOrderPayment(
       key: orderData.keyId,
       amount: orderData.amountPaise,
       currency: 'INR',
-      name: 'MediNexus AI',
+      name: demoCheckout ? 'MediNexus AI (Test Demo)' : 'MediNexus AI',
       description: `PO ${orderData.poNumber} — ${params.supplierName}`,
       order_id: orderData.orderId,
       prefill: {
@@ -122,7 +140,7 @@ export async function initiatePurchaseOrderPayment(
         razorpay_payment_id?: string;
         razorpay_signature?: string;
       }) => {
-        params.onStatusChange?.('verifying', 'Verifying Razorpay payment signature on server...');
+        params.onStatusChange?.('verifying', 'Verifying Razorpay payment signature & captured status on server...');
         const { data: verifyData, error: verifyErr } = await supabase!.functions.invoke(
           'verify-razorpay-payment',
           {
@@ -130,6 +148,7 @@ export async function initiatePurchaseOrderPayment(
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
+              ...(demoCheckout ? { demoCheckout: true, demoToken: orderData.demoToken } : {}),
             },
           }
         );
@@ -150,8 +169,32 @@ export async function initiatePurchaseOrderPayment(
           return;
         }
 
+        const nowIso = new Date().toISOString();
+        const verifiedTransaction: PaymentTransaction | undefined = verifyData.demoMode
+          ? {
+              id: verifyData.transactionId,
+              hospital_id: verifyData.hospitalId,
+              purchase_order_id: verifyData.poId,
+              supplier_id: verifyData.supplierId,
+              amount_paise: verifyData.amountPaise,
+              currency: 'INR',
+              payment_provider: 'razorpay',
+              razorpay_order_id: verifyData.razorpayOrderId,
+              razorpay_payment_id: verifyData.razorpayPaymentId,
+              payment_status: 'paid',
+              created_by: params.userEmail,
+              created_at: nowIso,
+              updated_at: nowIso,
+            }
+          : undefined;
+
         params.onStatusChange?.('paid', `Payment verified (${verifyData.razorpayPaymentId}).`);
-        resolve({ ok: true, status: 'paid', transactionId: verifyData.transactionId });
+        resolve({
+          ok: true,
+          status: 'paid',
+          transactionId: verifyData.transactionId,
+          verifiedTransaction,
+        });
       },
     });
 

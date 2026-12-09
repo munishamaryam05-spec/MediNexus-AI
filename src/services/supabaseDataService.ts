@@ -7,6 +7,7 @@ import {
   Hospital,
   Medicine,
   MedicineBatch,
+  MedicineRequestRecord,
   PaymentTransaction,
   Profile,
   PurchaseOrder,
@@ -26,6 +27,7 @@ export interface SupabaseSnapshot {
   suppliers: Supplier[];
   supplierMedicines: SupplierMedicine[];
   purchaseOrders: PurchaseOrder[];
+  medicineRequests: MedicineRequestRecord[];
   transfers: TransferRequest[];
   notifications: AppNotification[];
   auditLogs: AuditLog[];
@@ -59,6 +61,8 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     notifRecipRes,
     auditRes,
     profilesRes,
+    medReqRes,
+    reqItemsRes,
   ] = await Promise.all([
     client.from('hospitals').select('*').order('name'),
     client.from('medicines').select('*').order('generic_name'),
@@ -77,6 +81,8 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     client.from('notification_recipients').select('*'),
     client.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(200),
     client.from('profiles').select('*'),
+    client.from('medicine_requests').select('*').order('created_at', { ascending: false }),
+    client.from('request_items').select('*'),
   ]);
 
   const hospitals = assertOk(hospitalsRes, 'hospitals') as Hospital[];
@@ -96,6 +102,8 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
   const rawNotifRecips = assertOk(notifRecipRes, 'notification_recipients') as Array<Record<string, unknown>>;
   const rawAudits = assertOk(auditRes, 'audit_logs') as Array<Record<string, unknown>>;
   const profiles = assertOk(profilesRes, 'profiles') as Profile[];
+  const rawMedReqs = !medReqRes.error && Array.isArray(medReqRes.data) ? (medReqRes.data as Array<Record<string, unknown>>) : [];
+  const rawReqItems = !reqItemsRes.error && Array.isArray(reqItemsRes.data) ? (reqItemsRes.data as Array<Record<string, unknown>>) : [];
 
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
   const batchMap = new Map(batches.map((b) => [b.id, b]));
@@ -253,6 +261,23 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
   const paymentTransactions: PaymentTransaction[] =
     !payRes.error && Array.isArray(payRes.data) ? (payRes.data as PaymentTransaction[]) : [];
 
+  const medicineRequests: MedicineRequestRecord[] = rawMedReqs.map((mr) => ({
+    id: String(mr.id),
+    hospital_id: String(mr.hospital_id),
+    requested_by: mr.requested_by ? profileMap.get(String(mr.requested_by))?.full_name ?? String(mr.requested_by) : 'User',
+    priority: (mr.priority as MedicineRequestRecord['priority']) ?? 'medium',
+    status: (mr.status as MedicineRequestRecord['status']) ?? 'open',
+    items: rawReqItems
+      .filter((ri) => ri.request_id === mr.id)
+      .map((ri) => ({
+        id: String(ri.id),
+        request_id: String(ri.request_id),
+        medicine_id: String(ri.medicine_id),
+        quantity: Number(ri.quantity),
+      })),
+    created_at: String(mr.created_at),
+  }));
+
   return {
     hospitals,
     medicines,
@@ -262,6 +287,7 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     suppliers,
     supplierMedicines,
     purchaseOrders,
+    medicineRequests,
     transfers,
     notifications,
     auditLogs,

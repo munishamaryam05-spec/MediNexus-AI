@@ -9,6 +9,7 @@ import {
   Hospital,
   Medicine,
   MedicineBatch,
+  MedicineRequestRecord,
   PaymentTransaction,
   Profile,
   PurchaseOrder,
@@ -68,6 +69,7 @@ interface DataContextValue {
   suppliers: Supplier[];
   supplierMedicines: SupplierMedicine[];
   purchaseOrders: PurchaseOrder[];
+  medicineRequests: MedicineRequestRecord[];
   transfers: TransferRequest[];
   notifications: AppNotification[];
   auditLogs: AuditLog[];
@@ -138,6 +140,16 @@ interface DataContextValue {
     actor: ActorInfo
   ) => PurchaseOrder;
   approvePurchaseOrder: (poId: string, actor: ActorInfo) => void;
+  recordVerifiedDemoPayment: (tx: PaymentTransaction) => void;
+  createMedicineRequest: (
+    params: { hospitalId: string; medicineId: string; quantity: number; priority: MedicineRequestRecord['priority'] },
+    actor: ActorInfo
+  ) => { ok: boolean; request?: MedicineRequestRecord; error?: string };
+  updateMedicineRequestStatus: (
+    requestId: string,
+    status: MedicineRequestRecord['status'],
+    actor: ActorInfo
+  ) => { ok: boolean; error?: string };
 
   // Hospital & Clinic facility governance (Part D)
   registerHospitalRequest: (params: {
@@ -268,6 +280,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [suppliers, setSuppliers] = useState<Supplier[]>(isLive ? [] : SEED_SUPPLIERS);
   const [supplierMedicines, setSupplierMedicines] = useState<SupplierMedicine[]>(isLive ? [] : SEED_SUPPLIER_MEDICINES);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(isLive ? [] : SEED_PURCHASE_ORDERS);
+  const [medicineRequests, setMedicineRequests] = useState<MedicineRequestRecord[]>([]);
   const [transfers, setTransfers] = useState<TransferRequest[]>(isLive ? [] : SEED_TRANSFERS);
   const [notifications, setNotifications] = useState<AppNotification[]>(isLive ? [] : SEED_NOTIFICATIONS);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>(isLive ? [] : SEED_AUDIT_LOGS);
@@ -288,6 +301,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSuppliers(snap.suppliers);
       setSupplierMedicines(snap.supplierMedicines);
       setPurchaseOrders(snap.purchaseOrders);
+      setMedicineRequests(snap.medicineRequests);
       setTransfers(snap.transfers);
       setNotifications(snap.notifications);
       setAuditLogs(snap.auditLogs);
@@ -386,21 +400,30 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isLive && supabase) {
       const sb = supabase;
       void (async () => {
-        const { data } = await sb
-          .from('notifications')
-          .insert({
-            title: notif.title,
-            message: notif.message,
-            category: notif.category,
-            priority: notif.priority,
-          })
-          .select('id')
-          .single();
-        if (data?.id) {
-          await sb.from('notification_recipients').insert({
-            notification_id: data.id,
-            hospital_id: notif.target_hospital_id,
-          });
+        try {
+          const { data: userRes } = await sb.auth.getUser();
+          const authUserId = userRes?.user?.id ?? null;
+          const { data, error: notifErr } = await sb
+            .from('notifications')
+            .insert({
+              title: notif.title,
+              message: notif.message,
+              category: notif.category,
+              priority: notif.priority,
+              created_by: authUserId,
+            })
+            .select('id')
+            .single();
+          if (notifErr) throw new Error(notifErr.message);
+          if (data?.id) {
+            const { error: recErr } = await sb.from('notification_recipients').insert({
+              notification_id: data.id,
+              hospital_id: notif.target_hospital_id,
+            });
+            if (recErr) throw new Error(recErr.message);
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to send notification.');
         }
       })();
       return;
@@ -580,12 +603,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
             unit_cost: params.unitCost,
             expiry_date: params.expiryDate,
             received_date: todayIso,
+            recall_status: 'none',
+            reorder_point: med?.default_reorder_point ?? 120,
+            safety_stock: med?.default_safety_stock ?? 70,
+            min_stock_level: med?.default_min_stock ?? 90,
           })
           .select('id')
           .single();
         if (e || !inserted) throw new Error(e?.message ?? 'Failed to insert batch');
 
-        await sb.from('stock_movements').insert({
+        const { error: movErr } = await sb.from('stock_movements').insert({
           hospital_id: params.hospitalId,
           medicine_id: params.medicineId,
           batch_id: inserted.id,
@@ -597,6 +624,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           reference_id: params.poReference ?? null,
           performed_by: actor.id,
         });
+        if (movErr) throw new Error(movErr.message);
         appendAudit(actor, 'STOCK_RECEIVE', 'medicine_batch', params.batchNumber, '0', String(params.quantity), params.reason, params.hospitalId);
       });
       return { ok: true };
@@ -680,7 +708,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .eq('id', batch.id);
         if (e) throw new Error(e.message);
 
-        await sb.from('stock_movements').insert({
+        const { error: movErr } = await sb.from('stock_movements').insert({
           hospital_id: batch.hospital_id,
           medicine_id: batch.medicine_id,
           batch_id: batch.id,
@@ -691,14 +719,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           reason: params.reason,
           performed_by: actor.id,
         });
+        if (movErr) throw new Error(movErr.message);
         if (params.isConsumption) {
-          await sb.from('consumption_records').insert({
+          const { error: consErr } = await sb.from('consumption_records').insert({
             hospital_id: batch.hospital_id,
             medicine_id: batch.medicine_id,
             recorded_date: todayIso,
             quantity_consumed: params.quantity,
             department: params.department ?? 'Clinical Ward',
           });
+          if (consErr) throw new Error(consErr.message);
         }
         appendAudit(actor, params.isConsumption ? 'CONSUMPTION_RECORD' : 'STOCK_ISSUE', 'medicine_batch', batch.batch_number || batch.id, String(batch.quantity_on_hand), String(newQty), params.reason, batch.hospital_id);
       });
@@ -843,7 +873,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       0
     );
     const safetyFloor = sourceBatches.length > 0 ? Math.max(...sourceBatches.map((b) => b.safety_stock)) : 0;
-    if (totalAvail - params.quantity < safetyFloor) {
+    // In live Supabase mode, source hospital batches are RLS-hidden from requesting hospitals
+    // and validated server-side by rpc_reserve_transfer_stock.
+    if ((!isLive || sourceBatches.length > 0) && totalAvail - params.quantity < safetyFloor) {
       return {
         ok: false,
         error: `Transfer of ${params.quantity} would breach source hospital safety stock (${safetyFloor}). Max transferable: ${Math.max(0, totalAvail - safetyFloor)}.`,
@@ -1292,6 +1324,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       notes: params.notes,
     };
 
+    if (actor.role !== 'central_admin' && actor.role !== 'hospital_admin' && actor.role !== 'procurement_officer') {
+      if (isLive) setError('Only Hospital Administrators, Procurement Officers, or Central Admins may create purchase orders.');
+      return po;
+    }
+
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
         const { data: inserted, error: e } = await sb
@@ -1308,12 +1345,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .select('id')
           .single();
         if (e || !inserted) throw new Error(e?.message ?? 'Failed to create purchase order');
-        await sb.from('purchase_order_items').insert({
+        const { error: itemErr } = await sb.from('purchase_order_items').insert({
           purchase_order_id: inserted.id,
           medicine_id: params.medicineId,
           quantity: params.quantity,
           unit_price: params.unitPrice,
         });
+        if (itemErr) throw new Error(itemErr.message);
         appendAudit(actor, 'PO_CREATE', 'purchase_order', poNumber, 'none', `qty:${params.quantity},amt:${po.total_amount}`, 'Created purchase order pending approval', params.hospitalId);
       });
       return po;
@@ -1322,6 +1360,85 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPurchaseOrders((prev) => [po, ...prev]);
     appendAudit(actor, 'PO_CREATE', 'purchase_order', po.po_number, 'none', `qty:${po.quantity},amt:${po.total_amount}`, 'Created purchase order pending approval', params.hospitalId);
     return po;
+  };
+
+  const createMedicineRequest: DataContextValue['createMedicineRequest'] = (params, actor) => {
+    if (actor.role === 'procurement_officer') {
+      return { ok: false, error: 'Procurement Officers cannot raise clinical medicine requests.' };
+    }
+    if (actor.role !== 'central_admin' && actor.hospitalId !== params.hospitalId) {
+      return { ok: false, error: 'Cross-hospital medicine request creation is blocked.' };
+    }
+    if (params.quantity <= 0) {
+      return { ok: false, error: 'Requested quantity must be greater than zero.' };
+    }
+
+    const reqRecord: MedicineRequestRecord = {
+      id: uid('req'),
+      hospital_id: params.hospitalId,
+      requested_by: actor.name,
+      priority: params.priority,
+      status: 'open',
+      items: [{ id: uid('ri'), request_id: '', medicine_id: params.medicineId, quantity: params.quantity }],
+      created_at: new Date().toISOString(),
+    };
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { data: inserted, error: reqErr } = await sb
+          .from('medicine_requests')
+          .insert({
+            hospital_id: params.hospitalId,
+            requested_by: actor.id,
+            priority: params.priority,
+            status: 'open',
+          })
+          .select('id')
+          .single();
+        if (reqErr || !inserted) throw new Error(reqErr?.message ?? 'Failed to create medicine request');
+
+        const { error: itemErr } = await sb.from('request_items').insert({
+          request_id: inserted.id,
+          medicine_id: params.medicineId,
+          quantity: params.quantity,
+        });
+        if (itemErr) throw new Error(itemErr.message);
+
+        appendAudit(actor, 'MEDICINE_REQUEST_CREATE', 'medicine_request', inserted.id, 'none', 'open', `Requested qty:${params.quantity}`, params.hospitalId);
+      });
+      return { ok: true, request: reqRecord };
+    }
+
+    setMedicineRequests((prev) => [reqRecord, ...prev]);
+    appendAudit(actor, 'MEDICINE_REQUEST_CREATE', 'medicine_request', reqRecord.id, 'none', 'open', `Requested qty:${params.quantity}`, params.hospitalId);
+    return { ok: true, request: reqRecord };
+  };
+
+  const updateMedicineRequestStatus: DataContextValue['updateMedicineRequestStatus'] = (requestId, status, actor) => {
+    if (actor.role === 'procurement_officer') {
+      return { ok: false, error: 'Procurement Officers cannot modify clinical medicine request status.' };
+    }
+    const existing = medicineRequests.find((r) => r.id === requestId);
+    if (!existing) return { ok: false, error: 'Medicine request not found.' };
+    if (actor.role !== 'central_admin' && actor.hospitalId !== existing.hospital_id) {
+      return { ok: false, error: 'Cross-hospital medicine request updates are blocked.' };
+    }
+
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb
+          .from('medicine_requests')
+          .update({ status })
+          .eq('id', requestId);
+        if (e) throw new Error(e.message);
+        appendAudit(actor, 'MEDICINE_REQUEST_STATUS', 'medicine_request', requestId, existing.status, status, `Updated medicine request status to ${status}`, existing.hospital_id);
+      });
+      return { ok: true };
+    }
+
+    setMedicineRequests((prev) => prev.map((r) => (r.id === requestId ? { ...r, status } : r)));
+    appendAudit(actor, 'MEDICINE_REQUEST_STATUS', 'medicine_request', requestId, existing.status, status, `Updated medicine request status to ${status}`, existing.hospital_id);
+    return { ok: true };
   };
 
   const approvePurchaseOrder = (poId: string, actor: ActorInfo) => {
@@ -1344,6 +1461,26 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       prev.map((p) => (p.id === poId ? { ...p, status: 'ordered', approved_by: actor.name } : p))
     );
     appendAudit(actor, 'PO_APPROVE', 'purchase_order', po.po_number, po.status, 'ordered', 'Approved purchase order for supplier dispatch', po.hospital_id);
+  };
+
+  const recordVerifiedDemoPayment = (tx: PaymentTransaction) => {
+    if (isLive) return;
+    if (!tx.razorpay_payment_id || !tx.purchase_order_id) return;
+    // Replay protection: prevent duplicate local UI updates for the same payment or already-paid PO
+    const alreadyRecorded = paymentTransactions.some(
+      (existing) =>
+        existing.razorpay_payment_id === tx.razorpay_payment_id ||
+        (existing.purchase_order_id === tx.purchase_order_id && existing.payment_status === 'paid')
+    );
+    if (alreadyRecorded) return;
+    setPaymentTransactions((prev) => [tx, ...prev]);
+    setPurchaseOrders((prev) =>
+      prev.map((po) =>
+        po.id === tx.purchase_order_id && po.payment_status !== 'paid'
+          ? { ...po, payment_status: 'paid' }
+          : po
+      )
+    );
   };
 
   const registerHospitalRequest: DataContextValue['registerHospitalRequest'] = (params) => {
@@ -1390,21 +1527,25 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
-        const { error: e } = await sb.from('hospitals').insert({
-          code: hosp.code,
-          name: hosp.name,
-          city: hosp.city,
-          state: hosp.state,
-          region: hosp.region,
-          bed_capacity: hosp.bed_capacity,
-          icu_beds: hosp.icu_beds,
-          contact_email: hosp.contact_email,
-          contact_phone: hosp.contact_phone,
-          license_number: hosp.license_number,
-          status: 'pending',
-          notes: hosp.notes,
+        const { data: fnData, error: fnErr } = await sb.functions.invoke('hospital-onboarding', {
+          body: {
+            action: 'submit',
+            facilityType,
+            name: hosp.name,
+            code: hosp.code,
+            licenseNumber: hosp.license_number,
+            category: hosp.clinic_category || (facilityType === 'clinic' ? 'Clinic' : 'General Hospital'),
+            address: hosp.address || `${hosp.city}, ${hosp.state}`,
+            city: hosp.city,
+            state: hosp.state,
+            adminName: hosp.admin_name || hosp.name,
+            adminEmail: hosp.admin_email || hosp.contact_email,
+            contactPhone: hosp.contact_phone,
+            bedCapacity: hosp.bed_capacity,
+          },
         });
-        if (e) throw new Error(e.message);
+        if (fnErr) throw new Error(fnErr.message);
+        if (fnData?.error) throw new Error(fnData.error);
       });
       return { ok: true, hospital: hosp };
     }
@@ -1412,13 +1553,28 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setHospitals((prev) => [hosp, ...prev]);
     pushNotification({
       title: `New ${facilityType === 'clinic' ? 'Clinic' : 'Hospital'} Registration: ${hosp.name}`,
-      message: `${hosp.name} (${hosp.city}) requested network onboarding (${hosp.application_id}). License: ${hosp.license_number}.`,
+      message: `${hosp.name} (${hosp.city}) requested network onboarding (${hosp.application_id}). Status: Pending Approval. License: ${hosp.license_number}.`,
       category: 'system',
       priority: 'medium',
       target_hospital_id: null,
       target_role: 'central_admin',
       created_by: 'Onboarding Portal',
     });
+    appendAudit(
+      {
+        id: 'public-applicant',
+        name: hosp.admin_name || hosp.name,
+        role: 'hospital_admin',
+        hospitalId: hosp.id,
+      },
+      'FACILITY_REGISTRATION_SUBMITTED',
+      'hospital',
+      hosp.code,
+      'none',
+      'pending',
+      `Submitted ${facilityType} onboarding application (${hosp.application_id}, License ${hosp.license_number}) — Pending Approval.`,
+      hosp.id
+    );
     return { ok: true, hospital: hosp };
   };
 
@@ -1437,17 +1593,53 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ? 'FACILITY_UNDER_REVIEW'
         : 'FACILITY_SUSPEND';
     if (isLive && supabase) {
-      const dbStatus = status === 'active' || status === 'suspended' || status === 'pending' ? status : 'pending';
+      const decision =
+        status === 'active' || status === 'approved'
+          ? 'approve'
+          : status === 'rejected'
+            ? 'reject'
+            : status === 'suspended'
+              ? 'suspend'
+              : status;
       runLiveTask(async (sb) => {
-        const { error: e } = await sb.from('hospitals').update({ status: dbStatus }).eq('id', hospitalId);
-        if (e) throw new Error(e.message);
-        appendAudit(actor, actionName, 'hospital', h.code, h.status, status, reason, hospitalId);
+        const { data: fnData, error: fnErr } = await sb.functions.invoke('hospital-onboarding', {
+          body: {
+            action: 'review',
+            hospitalId,
+            decision,
+            notes: reason,
+          },
+        });
+        if (fnErr) throw new Error(fnErr.message);
+        if (fnData?.error) throw new Error(fnData.error);
       });
       return;
     }
     setHospitals((prev) =>
       prev.map((x) => (x.id === hospitalId ? { ...x, status, status_remarks: reason } : x))
     );
+    if ((status === 'active' || status === 'approved') && h.admin_email && h.admin_name) {
+      const targetEmail = h.admin_email.trim().toLowerCase();
+      setProfiles((prev) => {
+        const exists = prev.some((p) => p.email.toLowerCase() === targetEmail);
+        if (exists) return prev;
+        return [
+          {
+            id: uid('usr'),
+            full_name: h.admin_name!,
+            email: targetEmail,
+            role: 'hospital_admin',
+            hospital_id: hospitalId,
+            hospital_name: h.name,
+            department: 'Hospital Administration',
+            phone: h.contact_phone,
+            is_active: true,
+            created_at: new Date().toISOString(),
+          },
+          ...prev,
+        ];
+      });
+    }
     pushNotification({
       title: `Facility Status Updated: ${h.name}`,
       message: `${h.name} status changed from ${h.status.toUpperCase()} to ${status.toUpperCase()}. Remarks: ${reason}`,
@@ -1569,6 +1761,48 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? 0
       : batch.quantity_quarantined;
 
+    if (isLive && supabase) {
+      runLiveTask(async (sb) => {
+        const { error: e } = await sb
+          .from('medicine_batches')
+          .update({
+            recall_status: recallStatus,
+            recall_reason: reason,
+            quantity_quarantined: nextQuarantined,
+            last_updated_at: nowIso,
+          })
+          .eq('id', batchId);
+        if (e) throw new Error(e.message);
+
+        if (nextQuarantined !== batch.quantity_quarantined) {
+          const { error: movErr } = await sb.from('stock_movements').insert({
+            hospital_id: batch.hospital_id,
+            medicine_id: batch.medicine_id,
+            batch_id: batch.id,
+            movement_type: 'adjustment',
+            quantity_delta: 0,
+            previous_qty: batch.quantity_on_hand,
+            new_qty: batch.quantity_on_hand,
+            reason: `Recall status updated to ${recallStatus}: ${reason}`,
+            performed_by: actor.id,
+          });
+          if (movErr) throw new Error(movErr.message);
+        }
+
+        appendAudit(
+          actor,
+          `BATCH_RECALL_${recallStatus.toUpperCase()}`,
+          'medicine_batch',
+          batch.batch_number || batch.id,
+          batch.recall_status ?? 'none',
+          recallStatus,
+          reason,
+          batch.hospital_id
+        );
+      });
+      return;
+    }
+
     setBatches((prev) =>
       prev.map((b) =>
         b.id === batchId
@@ -1671,7 +1905,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const markNotificationRead = (id: string) => {
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
-        await sb.from('notification_recipients').update({ is_read: true }).eq('notification_id', id);
+        const { error: e } = await sb.from('notification_recipients').update({ is_read: true }).eq('notification_id', id);
+        if (e) throw new Error(e.message);
       });
       return;
     }
@@ -1681,10 +1916,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const acknowledgeNotification = (id: string, actorName: string) => {
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
-        await sb
+        const { error: e } = await sb
           .from('notification_recipients')
           .update({ is_read: true, is_acknowledged: true, acknowledged_at: new Date().toISOString() })
           .eq('notification_id', id);
+        if (e) throw new Error(e.message);
       });
       return;
     }
@@ -1709,6 +1945,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         suppliers,
         supplierMedicines,
         purchaseOrders,
+        medicineRequests,
         transfers,
         notifications,
         auditLogs,
@@ -1733,6 +1970,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         receiveTransfer,
         createPurchaseOrder,
         approvePurchaseOrder,
+        recordVerifiedDemoPayment,
+        createMedicineRequest,
+        updateMedicineRequestStatus,
         registerHospitalRequest,
         setHospitalStatus,
         updateHospitalProfile,

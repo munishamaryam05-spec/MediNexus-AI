@@ -1,9 +1,16 @@
 // Supabase Edge Function: create-razorpay-order
-// Authenticates caller, validates role & hospital ownership, calculates PO amount server-side in INR paise,
-// enforces Razorpay TEST MODE ONLY (rzp_test_*), and creates a Razorpay order + payment_transactions row.
+// 1. Live mode: authenticates caller JWT, verifies role & hospital ownership, calculates PO amount server-side in INR paise.
+// 2. Hackathon Demo Test Mode (ONLY when RAZORPAY_DEMO_MODE=true AND rzp_test_* key is configured):
+//    uses a trusted server-side allowlist of demo POs, binds the Razorpay Test Order via a signed short-lived token,
+//    and never accepts a client-supplied amount.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.47.10';
-import { computePoAmountPaise, isTestModeRazorpayKey } from '../_shared/razorpaySecurity.ts';
+import {
+  computePoAmountPaise,
+  DEMO_PURCHASE_ORDER_ALLOWLIST,
+  isTestModeRazorpayKey,
+  signDemoCheckoutToken,
+} from '../_shared/razorpaySecurity.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -18,19 +25,12 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: 'Missing Authorization header' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const razorpayKeyId = Deno.env.get('RAZORPAY_KEY_ID');
     const razorpayKeySecret = Deno.env.get('RAZORPAY_KEY_SECRET');
+    const isServerDemoEnabled = Deno.env.get('RAZORPAY_DEMO_MODE') === 'true';
 
     if (!isTestModeRazorpayKey(razorpayKeyId) || !razorpayKeySecret) {
       return new Response(
@@ -39,6 +39,99 @@ Deno.serve(async (req) => {
         }),
         { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    const body = await req.json();
+    const purchaseOrderId = String(body?.purchaseOrderId ?? '').trim();
+    const wantsDemoCheckout = body?.demoCheckout === true;
+
+    if (!purchaseOrderId) {
+      return new Response(JSON.stringify({ error: 'purchaseOrderId is required' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // DEMO TEST CHECKOUT BRANCH (never used as live DB auth; strictly gated on server RAZORPAY_DEMO_MODE=true + rzp_test_*)
+    if (wantsDemoCheckout) {
+      if (!isServerDemoEnabled) {
+        return new Response(
+          JSON.stringify({ error: 'Server-side RAZORPAY_DEMO_MODE is not enabled.' }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const demoPo = DEMO_PURCHASE_ORDER_ALLOWLIST[purchaseOrderId];
+      if (!demoPo) {
+        return new Response(
+          JSON.stringify({ error: 'Purchase Order is not in the trusted server-side demo allowlist.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const authToken = btoa(`${razorpayKeyId}:${razorpayKeySecret}`);
+      const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          amount: demoPo.amountPaise,
+          currency: 'INR',
+          receipt: demoPo.poNumber,
+          notes: {
+            purchase_order_id: demoPo.poId,
+            po_number: demoPo.poNumber,
+            hospital_id: demoPo.hospitalId,
+            environment: 'demo_test',
+          },
+        }),
+      });
+
+      const rzpData = await rzpRes.json();
+      if (!rzpRes.ok || !rzpData?.id) {
+        return new Response(
+          JSON.stringify({ error: rzpData?.error?.description ?? 'Failed to create Razorpay test order.' }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const demoToken = await signDemoCheckoutToken(
+        {
+          orderId: rzpData.id,
+          poId: demoPo.poId,
+          poNumber: demoPo.poNumber,
+          hospitalId: demoPo.hospitalId,
+          supplierId: demoPo.supplierId,
+          amountPaise: demoPo.amountPaise,
+          currency: 'INR',
+          exp: Date.now() + 15 * 60 * 1000,
+        },
+        razorpayKeySecret
+      );
+
+      return new Response(
+        JSON.stringify({
+          orderId: rzpData.id,
+          amountPaise: demoPo.amountPaise,
+          currency: 'INR',
+          keyId: razorpayKeyId,
+          poNumber: demoPo.poNumber,
+          demoMode: true,
+          demoToken,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // AUTHENTICATED LIVE-PAYMENT BRANCH (unchanged authorization & database checks)
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
+      return new Response(JSON.stringify({ error: 'Missing Authorization header' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
@@ -73,16 +166,6 @@ Deno.serve(async (req) => {
       );
     }
 
-    const body = await req.json();
-    const purchaseOrderId = String(body?.purchaseOrderId ?? '').trim();
-    if (!purchaseOrderId) {
-      return new Response(JSON.stringify({ error: 'purchaseOrderId is required' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // Fetch trusted Purchase Order & items from DB (never trust frontend amount)
     const { data: po, error: poErr } = await adminClient
       .from('purchase_orders')
       .select('id, po_number, hospital_id, supplier_id, status, payment_status')
@@ -150,7 +233,6 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Create Razorpay Order (Test Mode)
     const authToken = btoa(`${razorpayKeyId}:${razorpayKeySecret}`);
     const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
