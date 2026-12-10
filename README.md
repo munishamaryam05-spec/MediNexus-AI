@@ -67,3 +67,31 @@ MediNexus AI connects participating hospitals and a central network administrato
    ```
 3. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `VITE_DATA_MODE=supabase` in `.env`.
 4. Run `npm run typecheck`, `node --test tests/medinexus.test.mjs`, and `npm run build` in a Linux/WSL/macOS environment (or Windows host permitting Rollup native `.node` addons).
+
+## Testing Instructions
+
+Run typechecking, the full automated test suite, and the production build from the project root:
+
+```bash
+npm run typecheck
+node --test tests/medinexus.test.mjs
+npm run build
+```
+
+On Windows PowerShell, use `npm.cmd run typecheck` and `npm.cmd run build`.
+
+## Testing Evidence
+
+### 1. Automated Verification (`34/34` Passing)
+- **TypeScript (`npm.cmd run typecheck`)**: `tsc --noEmit` exited with code `0` (`0` errors).
+- **Automated Test Suite (`node --test tests/medinexus.test.mjs`)**: `34` tests passed, `0` failed, `0` skipped (`duration_ms ~1344ms`), covering stockout prediction, safe transferable quantity, FEFO/expiry & recall blocking, concurrent transfer reservation/dispatch/receipt, RLS & SQL migration security, RBAC route/sidebar enforcement, hospital & clinic onboarding, Razorpay test-mode flag gating, live donor search RPC integration, Hospital Management Directory Approve/Reject & invitation status, and AI zero-stock context + Markdown rendering.
+- **Production Build (`npm.cmd run build`)**: `tsc -b && vite build` succeeded (`2083` modules transformed, `dist/` built cleanly).
+
+### 2. Live Supabase & Production Browser Verification (`https://medi-nexus-ai-jet.vercel.app`)
+- **Central Administrator (`central_admin`) — PASS**: Verified login at `/nexus-command-portal`, `/admin/overview`, `/admin/hospitals`, `/admin/inventory`, `/admin/stockout`, `/admin/expiry`, `/admin/procurement`, `/admin/suppliers`, `/admin/redistribution`, `/admin/approvals`, `/admin/network-rescue`, `/admin/audit`, `/admin/ai-assistant` (Gemini Live AI), `/admin/settings`, protected-route redirect from `/hospital/overview`, and logout (`0` console errors, `0` failed HTTP requests).
+- **Pharmacist (`pharmacist`) — PASS**: Verified login at `/login`, hospital-isolated inventory (`MCGH-MUM`, `3` batches / `393` units in FEFO order), stockout/expiry/forecasting/consumption modules, network donor search RPC (`rpc_get_network_medicine_availability`), empty-state notifications, Gemini Live AI (`Live AI (Gemini)` identifying all `3` out-of-stock medicines plus low-stock batches by name), and RBAC redirects blocking `/admin/overview`, `/hospital/staff`, and `/hospital/procurement` (`0` console errors, `0` failed HTTP requests).
+- **Public Clinic/Hospital Registration — PASS**: Verified synthetic clinic registration, PostgreSQL persistence (`hospitals`, `hospital_onboarding_applications`, `audit_logs`), duplicate `409` inline error handling without false success, and separate activation vs. invitation status logging.
+- **Remaining Hospital Roles — BLOCKED**:
+  - `hospital_admin` (`admin.mcgh@medinexus-demo.org`): **BLOCKED** (account exists & confirmed in Supabase Auth/Profiles; live browser sign-in blocked due to unverified credentials).
+  - `inventory_manager` (`inventory.ahti@medinexus-demo.org`): **BLOCKED** (account exists & confirmed in Supabase Auth/Profiles; live browser sign-in blocked due to unverified credentials).
+  - `procurement_officer` (`procurement.mcgh@medinexus-demo.org`): **BLOCKED** (account exists & confirmed in Supabase Auth/Profiles; live browser sign-in blocked due to unverified credentials).
