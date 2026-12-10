@@ -158,6 +158,7 @@ interface DataContextValue {
   ) => { ok: boolean; error?: string };
 
   // Hospital & Clinic facility governance (Part D)
+  submitHospitalOnboarding: (params: Parameters<DataContextValue['registerHospitalRequest']>[0]) => Promise<{ ok: boolean; hospital?: Hospital; error?: string }>;
   registerHospitalRequest: (params: {
     name: string;
     code: string;
@@ -258,6 +259,26 @@ function loadDemoInventory(): {
   } catch {
     return null;
   }
+}
+
+async function extractEdgeFunctionError(fnErr: unknown, fnData: unknown): Promise<string> {
+  if (fnData && typeof fnData === 'object' && 'error' in fnData && typeof (fnData as { error?: unknown }).error === 'string') {
+    return (fnData as { error: string }).error;
+  }
+  if (fnErr && typeof fnErr === 'object' && 'context' in fnErr) {
+    const ctx = (fnErr as { context?: { json?: () => Promise<unknown>; text?: () => Promise<string> } }).context;
+    if (ctx && typeof ctx.json === 'function') {
+      try {
+        const body = await ctx.json();
+        if (body && typeof body === 'object' && 'error' in body && typeof (body as { error?: unknown }).error === 'string') {
+          return (body as { error: string }).error;
+        }
+      } catch {
+        // Ignore non-JSON body
+      }
+    }
+  }
+  return fnErr instanceof Error ? fnErr.message : 'Edge Function request failed.';
 }
 
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -570,12 +591,26 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!existing) return;
     if (isLive && supabase) {
       runLiveTask(async (sb) => {
-        const { error: e } = await sb.from('medicine_criticality').upsert({
-          medicine_id: id,
-          hospital_id: actor.hospitalId,
-          criticality_level: criticality,
-          updated_by: actor.id,
-        });
+        const { data: existingCrit } = await sb
+          .from('medicine_criticality')
+          .select('id')
+          .eq('medicine_id', id)
+          .maybeSingle();
+        const { error: e } = existingCrit?.id
+          ? await sb
+              .from('medicine_criticality')
+              .update({
+                criticality_level: criticality,
+                hospital_id: actor.hospitalId,
+                updated_by: actor.id,
+              })
+              .eq('id', existingCrit.id)
+          : await sb.from('medicine_criticality').insert({
+              medicine_id: id,
+              hospital_id: actor.hospitalId,
+              criticality_level: criticality,
+              updated_by: actor.id,
+            });
         if (e) throw new Error(e.message);
         appendAudit(actor, 'CRITICALITY_UPDATE', 'medicine', id, existing.clinical_criticality, criticality, 'Updated clinical criticality classification');
       });
@@ -1533,6 +1568,48 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   };
 
+  const submitHospitalOnboarding: DataContextValue['submitHospitalOnboarding'] = async (params) => {
+    const facilityType = params.facility_type ?? 'hospital';
+    if (!params.name.trim() || !params.code.trim() || !params.license_number.trim() || !params.contact_email.trim() || !params.city.trim() || !params.state.trim()) {
+      return { ok: false, error: 'Please complete all mandatory facility details.' };
+    }
+    if (facilityType === 'hospital' && params.bed_capacity <= 0) {
+      return { ok: false, error: 'Hospital bed capacity must be greater than zero.' };
+    }
+    if (facilityType === 'clinic' && !params.clinic_category?.trim()) {
+      return { ok: false, error: 'Clinic category or speciality is required for clinic registration.' };
+    }
+
+    if (isLive && supabase) {
+      const { data: fnData, error: fnErr } = await supabase.functions.invoke('hospital-onboarding', {
+        body: {
+          action: 'submit',
+          facilityType,
+          name: params.name.trim(),
+          code: params.code.trim().toUpperCase(),
+          licenseNumber: params.license_number.trim(),
+          category: params.clinic_category || params.hospital_type || (facilityType === 'clinic' ? 'Clinic' : 'General Hospital'),
+          address: params.address?.trim() || `${params.city.trim()}, ${params.state.trim()}`,
+          city: params.city.trim(),
+          state: params.state.trim(),
+          region: params.region?.trim() || 'Central',
+          adminName: params.admin_name?.trim() || params.name.trim(),
+          adminEmail: params.admin_email?.trim() || params.contact_email.trim(),
+          contactPhone: params.contact_phone.trim(),
+          bedCapacity: facilityType === 'clinic' ? 0 : params.bed_capacity,
+          icuBeds: facilityType === 'clinic' ? 0 : params.icu_beds,
+        },
+      });
+      if (fnErr || fnData?.error || !fnData?.hospital) {
+        const msg = await extractEdgeFunctionError(fnErr, fnData);
+        return { ok: false, error: msg };
+      }
+      return { ok: true, hospital: fnData.hospital as Hospital };
+    }
+
+    return registerHospitalRequest(params);
+  };
+
   const registerHospitalRequest: DataContextValue['registerHospitalRequest'] = (params) => {
     const facilityType = params.facility_type ?? 'hospital';
     if (!params.name.trim() || !params.code.trim() || !params.license_number.trim() || !params.contact_email.trim() || !params.city.trim() || !params.state.trim()) {
@@ -1660,8 +1737,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
             notes: reason,
           },
         });
-        if (fnErr) throw new Error(fnErr.message);
-        if (fnData?.error) throw new Error(fnData.error);
+        if (fnErr || fnData?.error) {
+          const msg = await extractEdgeFunctionError(fnErr, fnData);
+          throw new Error(msg);
+        }
       });
       return;
     }
@@ -1782,10 +1861,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!h) return { ok: false, error: 'Hospital not found.' };
 
     if (isLive && supabase) {
+      const dbUpdates: Record<string, unknown> = {};
+      if (updates.contact_phone !== undefined) dbUpdates.contact_phone = updates.contact_phone;
+      if (updates.contact_email !== undefined) dbUpdates.contact_email = updates.contact_email;
+      if (updates.bed_capacity !== undefined) dbUpdates.bed_capacity = updates.bed_capacity;
+      if (updates.icu_beds !== undefined) dbUpdates.icu_beds = updates.icu_beds;
+      if (updates.notes !== undefined) dbUpdates.notes = updates.notes;
       runLiveTask(async (sb) => {
-        const { error: e } = await sb.from('hospitals').update(updates).eq('id', hospitalId);
-        if (e) throw new Error(e.message);
-        appendAudit(actor, 'HOSPITAL_PROFILE_UPDATE', 'hospital', h.code, h.contact_email, JSON.stringify(updates), 'Hospital Administrator updated facility profile', hospitalId);
+        if (Object.keys(dbUpdates).length > 0) {
+          const { error: e } = await sb.from('hospitals').update(dbUpdates).eq('id', hospitalId);
+          if (e) throw new Error(e.message);
+        }
+        appendAudit(actor, 'HOSPITAL_PROFILE_UPDATE', 'hospital', h.code, h.contact_email, JSON.stringify(dbUpdates), 'Hospital Administrator updated facility profile', hospitalId);
       });
       return { ok: true };
     }
@@ -2025,6 +2112,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         recordVerifiedDemoPayment,
         createMedicineRequest,
         updateMedicineRequestStatus,
+        submitHospitalOnboarding,
         registerHospitalRequest,
         setHospitalStatus,
         updateHospitalProfile,
@@ -2035,11 +2123,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }}
     >
       {isLive && error && (
-        <div className="bg-[#FDECEC] border-b border-[#D84F54]/40 px-4 py-2 text-xs text-[#D84F54] font-semibold flex items-center justify-between">
+        <div className="bg-[#FDECEC] border-b border-[#D84F54]/40 px-4 py-2 text-xs text-[#D84F54] font-semibold flex items-center justify-between gap-4">
           <span>Live Supabase Error: {error}</span>
-          <button onClick={() => void refreshData()} className="underline">
-            Retry Connection
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <button onClick={() => void refreshData()} className="underline">
+              Retry Connection
+            </button>
+            <button onClick={() => setError(null)} className="underline text-slate-600">
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
       {isLive && loading && hospitals.length === 0 ? (

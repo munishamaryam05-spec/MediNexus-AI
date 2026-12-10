@@ -86,7 +86,25 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     client.from('request_items').select('*'),
   ]);
 
-  const hospitals = assertOk(hospitalsRes, 'hospitals') as Hospital[];
+  const rawHospitals = assertOk(hospitalsRes, 'hospitals') as Array<Record<string, unknown>>;
+  const hospitals: Hospital[] = rawHospitals.map((h) => {
+    const notesStr = h.notes ? String(h.notes) : '';
+    const clinicMatch = notesStr.match(/^CLINIC \(([^)]+)\)(?: \| Address: ([^|]+))?(?: \| Primary Contact: (.+))?$/);
+    const hospMatch = notesStr.match(/^HOSPITAL \(([^)]+)\)(?: \| Address: ([^|]+))?(?: \| Primary Contact: (.+))?$/);
+    const isClinic = Boolean(clinicMatch);
+    const parsedMatch = clinicMatch ?? hospMatch;
+    return {
+      ...(h as unknown as Hospital),
+      facility_type: isClinic ? 'clinic' : 'hospital',
+      ...(isClinic && clinicMatch?.[1] ? { clinic_category: clinicMatch[1].trim() } : {}),
+      ...(parsedMatch?.[2] ? { address: parsedMatch[2].trim() } : {}),
+      ...(parsedMatch?.[3] ? { admin_name: parsedMatch[3].trim() } : {}),
+      admin_email: h.contact_email ? String(h.contact_email) : undefined,
+      has_pharmacy: true,
+      shared_inventory_enabled: true,
+      transfer_participation_enabled: true,
+    };
+  });
   const rawMeds = assertOk(medicinesRes, 'medicines') as Array<Record<string, unknown>>;
   const rawCrits = assertOk(critRes, 'medicine_criticality') as Array<Record<string, unknown>>;
   const batches = assertOk(batchesRes, 'medicine_batches') as MedicineBatch[];

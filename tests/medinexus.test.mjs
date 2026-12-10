@@ -261,7 +261,7 @@ test('LandingPage preserves Hospital Sign In, Onboarding, and hides private Admi
   assert.match(landing, /When One Hospital Faces a Shortage, The Network Responds\./);
   assert.match(landing, /Build a More Connected and Resilient Medicine Supply Network\./);
   assert.match(landing, /to="\/login"/);
-  assert.match(landing, /registerHospitalRequest/);
+  assert.match(landing, /registerHospitalRequest|submitHospitalOnboarding/);
   assert.equal(landing.includes('nexus-command-portal'), false, 'Private admin route must never appear on public LandingPage');
   assert.match(visuals, /HeroCommandIllustration/);
   assert.match(visuals, /ProductShowcaseSection/);
@@ -965,5 +965,34 @@ test('Razorpay payment module respects VITE_ENABLE_TEST_PAYMENTS=false in both S
   assert.match(paySvc, /enableTestPayments === 'true'/);
   assert.match(procPage, /Razorpay Test Payments Disabled:/);
   assert.match(procPage, /disabled=\{!paymentEnabled \|\| payingPoId === po\.id\}/);
+});
+
+// 32. Async Clinic/Hospital Onboarding Error Extraction, Clinic Parsing & Schema-Safe Mutations
+test('Async onboarding awaits server validation, parses clinic metadata, and avoids schema/upsert errors', () => {
+  const landingSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/pages/public/LandingPage.tsx'),
+    'utf8'
+  );
+  const dataCtxSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'),
+    'utf8'
+  );
+  const sbSvcSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/supabaseDataService.ts'),
+    'utf8'
+  );
+
+  // LandingPage awaits submitHospitalOnboarding instead of returning false synchronous ok
+  assert.match(landingSrc, /await submitHospitalOnboarding\(/);
+  assert.match(dataCtxSrc, /extractEdgeFunctionError/);
+  assert.match(dataCtxSrc, /Dismiss/);
+
+  // Clinic metadata parsed from notes into facility_type: 'clinic'
+  assert.match(sbSvcSrc, /\^CLINIC/);
+  assert.match(sbSvcSrc, /facility_type:\s*isClinic\s*\?\s*'clinic'\s*:\s*'hospital'/);
+
+  // updateHospitalProfile filters to real hospitals columns and updateMedicineCriticality avoids unindexed upsert
+  assert.match(dataCtxSrc, /dbUpdates\.contact_phone\s*=/);
+  assert.match(dataCtxSrc, /existingCrit\?\.id/);
 });
 

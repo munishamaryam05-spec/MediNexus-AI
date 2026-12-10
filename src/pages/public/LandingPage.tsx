@@ -22,10 +22,11 @@ import {
 } from '@/components/LandingVisuals';
 
 export const LandingPage: React.FC = () => {
-  const { registerHospitalRequest } = useData();
+  const { submitHospitalOnboarding } = useData();
   const [showRegister, setShowRegister] = useState(false);
   const [submittedCode, setSubmittedCode] = useState<string | null>(null);
   const [regError, setRegError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     facility_type: 'hospital' as 'hospital' | 'clinic',
     name: '',
@@ -52,45 +53,50 @@ export const LandingPage: React.FC = () => {
     notes: '',
   });
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
-    const res = registerHospitalRequest({
-      facility_type: form.facility_type,
-      name: form.name,
-      code: form.code,
-      address: form.address,
-      city: form.city,
-      state: form.state,
-      country: form.country,
-      region: form.region,
-      bed_capacity: form.facility_type === 'hospital' ? form.bed_capacity : 0,
-      icu_beds: form.facility_type === 'hospital' ? form.icu_beds : 0,
-      hospital_type: form.facility_type === 'hospital' ? form.hospital_type : undefined,
-      available_departments:
-        form.facility_type === 'hospital'
-          ? form.available_departments.split(',').map((s) => s.trim()).filter(Boolean)
-          : undefined,
-      has_pharmacy: form.has_pharmacy,
-      clinic_category: form.facility_type === 'clinic' ? form.clinic_category : undefined,
-      consultation_facilities: form.facility_type === 'clinic' ? form.consultation_facilities : undefined,
-      available_services:
-        form.facility_type === 'clinic'
-          ? form.available_services.split(',').map((s) => s.trim()).filter(Boolean)
-          : undefined,
-      contact_email: form.contact_email,
-      contact_phone: form.contact_phone,
-      license_number: form.license_number,
-      admin_name: form.admin_name,
-      admin_email: form.admin_email,
-      admin_phone: form.admin_phone,
-      notes: form.notes,
-    });
-    if (!res.ok || !res.hospital) {
-      setRegError(res.error ?? 'Unable to submit registration request.');
-      return;
+    setSubmitting(true);
+    try {
+      const res = await submitHospitalOnboarding({
+        facility_type: form.facility_type,
+        name: form.name,
+        code: form.code,
+        address: form.address,
+        city: form.city,
+        state: form.state,
+        country: form.country,
+        region: form.region,
+        bed_capacity: form.facility_type === 'hospital' ? form.bed_capacity : 0,
+        icu_beds: form.facility_type === 'hospital' ? form.icu_beds : 0,
+        hospital_type: form.facility_type === 'hospital' ? form.hospital_type : undefined,
+        available_departments:
+          form.facility_type === 'hospital'
+            ? form.available_departments.split(',').map((s) => s.trim()).filter(Boolean)
+            : undefined,
+        has_pharmacy: form.has_pharmacy,
+        clinic_category: form.facility_type === 'clinic' ? form.clinic_category : undefined,
+        consultation_facilities: form.facility_type === 'clinic' ? form.consultation_facilities : undefined,
+        available_services:
+          form.facility_type === 'clinic'
+            ? form.available_services.split(',').map((s) => s.trim()).filter(Boolean)
+            : undefined,
+        contact_email: form.contact_email,
+        contact_phone: form.contact_phone,
+        license_number: form.license_number,
+        admin_name: form.admin_name,
+        admin_email: form.admin_email,
+        admin_phone: form.admin_phone,
+        notes: form.notes,
+      });
+      if (!res.ok || !res.hospital) {
+        setRegError(res.error ?? 'Unable to submit registration request.');
+        return;
+      }
+      setSubmittedCode(res.hospital.code);
+    } finally {
+      setSubmitting(false);
     }
-    setSubmittedCode(res.hospital.code);
     setForm({
       facility_type: 'hospital',
       name: '',
@@ -839,9 +845,10 @@ export const LandingPage: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded-full bg-[#087F75] text-white font-semibold"
+                    disabled={submitting}
+                    className="px-4 py-2 rounded-full bg-[#087F75] text-white font-semibold disabled:opacity-60"
                   >
-                    Submit Onboarding Request
+                    {submitting ? 'Submitting...' : 'Submit Onboarding Request'}
                   </button>
                 </div>
               </form>
