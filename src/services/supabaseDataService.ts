@@ -64,6 +64,7 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     profilesRes,
     medReqRes,
     reqItemsRes,
+    onboardingAppsRes,
   ] = await Promise.all([
     client.from('hospitals').select('*').order('name'),
     client.from('medicines').select('*').order('generic_name'),
@@ -84,21 +85,63 @@ export async function fetchAllSupabaseData(client: SupabaseClient): Promise<Supa
     client.from('profiles').select('*'),
     client.from('medicine_requests').select('*').order('created_at', { ascending: false }),
     client.from('request_items').select('*'),
+    client.from('hospital_onboarding_applications').select('*').order('created_at', { ascending: false }),
   ]);
+
+  const rawOnboardingApps =
+    !onboardingAppsRes.error && Array.isArray(onboardingAppsRes.data)
+      ? (onboardingAppsRes.data as Array<Record<string, unknown>>)
+      : [];
+  const appByHospitalId = new Map<string, Record<string, unknown>>();
+  const appByCode = new Map<string, Record<string, unknown>>();
+  for (const app of rawOnboardingApps) {
+    if (app.approved_hospital_id) {
+      appByHospitalId.set(String(app.approved_hospital_id), app);
+    }
+    if (app.facility_code) {
+      appByCode.set(String(app.facility_code), app);
+    }
+  }
 
   const rawHospitals = assertOk(hospitalsRes, 'hospitals') as Array<Record<string, unknown>>;
   const hospitals: Hospital[] = rawHospitals.map((h) => {
+    const app = appByHospitalId.get(String(h.id)) ?? appByCode.get(String(h.code));
     const notesStr = h.notes ? String(h.notes) : '';
     const clinicMatch = notesStr.match(/^CLINIC \(([^)]+)\)(?: \| Address: ([^|]+))?(?: \| Primary Contact: (.+))?$/);
     const hospMatch = notesStr.match(/^HOSPITAL \(([^)]+)\)(?: \| Address: ([^|]+))?(?: \| Primary Contact: (.+))?$/);
-    const isClinic = Boolean(clinicMatch);
+    const isClinic = app?.facility_type === 'clinic' || Boolean(clinicMatch);
     const parsedMatch = clinicMatch ?? hospMatch;
+    const appStatus = app?.status ? (String(app.status) as Hospital['application_status']) : undefined;
+    const invitedAt = app?.invited_at ? String(app.invited_at) : null;
+    const invitedAdminUserId = app?.invited_admin_user_id ? String(app.invited_admin_user_id) : null;
+    const invitationStatus: Hospital['invitation_status'] = !app
+      ? undefined
+      : invitedAt || invitedAdminUserId
+        ? 'sent'
+        : appStatus === 'rejected'
+          ? 'not_applicable'
+          : appStatus === 'approved'
+            ? 'failed'
+            : 'pending';
+    const mappedStatus = (appStatus === 'rejected' && h.status === 'suspended' ? 'rejected' : h.status) as Hospital['status'];
+
     return {
       ...(h as unknown as Hospital),
+      status: mappedStatus,
       facility_type: isClinic ? 'clinic' : 'hospital',
-      ...(isClinic && clinicMatch?.[1] ? { clinic_category: clinicMatch[1].trim() } : {}),
-      ...(parsedMatch?.[2] ? { address: parsedMatch[2].trim() } : {}),
-      ...(parsedMatch?.[3] ? { admin_name: parsedMatch[3].trim() } : {}),
+      ...(app?.id ? { application_id: String(app.id) } : {}),
+      ...(appStatus ? { application_status: appStatus } : {}),
+      ...(invitationStatus ? { invitation_status: invitationStatus } : {}),
+      invited_admin_user_id: invitedAdminUserId,
+      invited_at: invitedAt,
+      ...(isClinic && (app?.facility_category || clinicMatch?.[1])
+        ? { clinic_category: String(app?.facility_category || clinicMatch?.[1]).trim() }
+        : {}),
+      ...(app?.address || parsedMatch?.[2] ? { address: String(app?.address || parsedMatch?.[2]).trim() } : {}),
+      ...(app?.contact_person_name || parsedMatch?.[3]
+        ? { admin_name: String(app?.contact_person_name || parsedMatch?.[3]).trim() }
+        : {}),
+      ...(app?.review_notes ? { status_remarks: String(app.review_notes) } : {}),
       admin_email: h.contact_email ? String(h.contact_email) : undefined,
       has_pharmacy: true,
       shared_inventory_enabled: true,

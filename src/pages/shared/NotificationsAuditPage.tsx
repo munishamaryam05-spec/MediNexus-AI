@@ -175,6 +175,17 @@ export const NotificationsPage: React.FC<{ isAdminScope?: boolean; showBroadcast
       )}
 
       <div className="space-y-2.5">
+        {scoped.length === 0 && (
+          <div className="bg-white border border-slate-200 rounded-md p-8 text-center shadow-card">
+            <Bell className="w-7 h-7 text-slate-300 mx-auto mb-2" />
+            <div className="text-sm font-semibold text-[#142C49]">No Active Notifications or Alerts</div>
+            <p className="text-xs text-slate-500 mt-1">
+              {isAdminScope
+                ? 'Automatic network alerts and manual directives will appear here when triggered.'
+                : 'Clinical supply alerts, transfer updates, and network directives for your facility will appear here.'}
+            </p>
+          </div>
+        )}
         {scoped.map((n) => (
           <div
             key={n.id}

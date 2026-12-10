@@ -171,6 +171,62 @@ Deno.serve(async (req) => {
       );
     }
 
+    const medLookup = new Map(
+      (medicinesRes.data ?? []).map((m: Record<string, unknown>) => [
+        String(m.id),
+        {
+          generic_name: String(m.generic_name ?? ''),
+          brand_name: String(m.brand_name ?? ''),
+          strength: String(m.strength ?? ''),
+          unit: String(m.unit ?? ''),
+        },
+      ])
+    );
+
+    const enrichedBatches = (batchesRes.data ?? []).map((b: Record<string, unknown>) => {
+      const med = medLookup.get(String(b.medicine_id));
+      return {
+        ...b,
+        medicine_name: med ? `${med.generic_name} (${med.strength})` : String(b.medicine_id),
+        unit: med?.unit ?? '',
+      };
+    });
+
+    const targetHospitals = effectiveHospitalId
+      ? (hospitalsRes.data ?? []).filter((h: Record<string, unknown>) => String(h.id) === effectiveHospitalId)
+      : (hospitalsRes.data ?? []).filter((h: Record<string, unknown>) => String(h.status) === 'active');
+
+    const zeroStockMedicines = targetHospitals.flatMap((h: Record<string, unknown>) => {
+      const hId = String(h.id);
+      const hBatches = enrichedBatches.filter((b) => String((b as Record<string, unknown>).hospital_id) === hId);
+      return (medicinesRes.data ?? [])
+        .filter((m: Record<string, unknown>) => {
+          const mId = String(m.id);
+          const avail = hBatches
+            .filter((b) => String((b as Record<string, unknown>).medicine_id) === mId)
+            .reduce(
+              (sum, b) =>
+                sum +
+                Math.max(
+                  0,
+                  Number((b as Record<string, unknown>).quantity_on_hand ?? 0) -
+                    Number((b as Record<string, unknown>).quantity_reserved ?? 0) -
+                    Number((b as Record<string, unknown>).quantity_damaged ?? 0) -
+                    Number((b as Record<string, unknown>).quantity_quarantined ?? 0)
+                ),
+              0
+            );
+          return avail <= 0;
+        })
+        .map((m: Record<string, unknown>) => ({
+          hospital_id: hId,
+          hospital_name: String(h.name ?? hId),
+          medicine_id: String(m.id),
+          medicine_name: `${String(m.generic_name ?? '')} (${String(m.strength ?? '')})`,
+          available_quantity: 0,
+        }));
+    });
+
     const verifiedPayload = {
       scope: requestedMode === 'admin' ? 'central_network_admin' : `hospital:${effectiveHospitalId}`,
       callerRole,
@@ -178,7 +234,8 @@ Deno.serve(async (req) => {
       conversationContext,
       hospitals: hospitalsRes.data ?? [],
       medicines: medicinesRes.data ?? [],
-      batches: batchesRes.data ?? [],
+      batches: enrichedBatches,
+      zero_stock_medicines: zeroStockMedicines,
       forecasts: forecastsRes.data ?? [],
       transfers: transfersRes.data ?? [],
       purchaseOrders: poRes.data ?? [],

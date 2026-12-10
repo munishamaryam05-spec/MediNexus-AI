@@ -189,7 +189,22 @@ interface DataContextValue {
     status: Hospital['status'],
     reason: string,
     actor: ActorInfo
-  ) => void;
+  ) => Promise<{
+    ok: boolean;
+    status?: string;
+    applicationStatus?: string;
+    invitationStatus?: string;
+    invitationMessage?: string;
+    error?: string;
+  }>;
+  retryFacilityAdminInvite: (
+    hospitalId: string
+  ) => Promise<{
+    ok: boolean;
+    invitationStatus?: string;
+    invitationMessage?: string;
+    error?: string;
+  }>;
   updateHospitalProfile: (
     hospitalId: string,
     updates: Partial<
@@ -1705,10 +1720,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true, hospital: hosp };
   };
 
-  const setHospitalStatus: DataContextValue['setHospitalStatus'] = (hospitalId, status, reason, actor) => {
-    if (actor.role !== 'central_admin') return;
+  const setHospitalStatus: DataContextValue['setHospitalStatus'] = async (hospitalId, status, reason, actor) => {
+    if (actor.role !== 'central_admin') {
+      return { ok: false, error: 'Only Central Network Administrators may review facility applications.' };
+    }
     const h = hospitals.find((x) => x.id === hospitalId);
-    if (!h) return;
+    if (!h) return { ok: false, error: 'Facility not found.' };
     const actionName =
       status === 'active' || status === 'approved'
         ? 'FACILITY_APPROVE_ACTIVATE'
@@ -1728,8 +1745,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
             : status === 'suspended'
               ? 'suspend'
               : status;
-      runLiveTask(async (sb) => {
-        const { data: fnData, error: fnErr } = await sb.functions.invoke('hospital-onboarding', {
+      try {
+        const { data: fnData, error: fnErr } = await supabase.functions.invoke('hospital-onboarding', {
           body: {
             action: 'review',
             hospitalId,
@@ -1739,13 +1756,42 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         if (fnErr || fnData?.error) {
           const msg = await extractEdgeFunctionError(fnErr, fnData);
-          throw new Error(msg);
+          return { ok: false, error: msg };
         }
-      });
-      return;
+        await refreshData();
+        return {
+          ok: true,
+          status: fnData?.status ? String(fnData.status) : status,
+          applicationStatus: fnData?.applicationStatus ? String(fnData.applicationStatus) : undefined,
+          invitationStatus: fnData?.invitationStatus ? String(fnData.invitationStatus) : undefined,
+          invitationMessage: fnData?.invitationMessage ? String(fnData.invitationMessage) : undefined,
+        };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Failed to update facility status.' };
+      }
     }
     setHospitals((prev) =>
-      prev.map((x) => (x.id === hospitalId ? { ...x, status, status_remarks: reason } : x))
+      prev.map((x) =>
+        x.id === hospitalId
+          ? {
+              ...x,
+              status,
+              status_remarks: reason,
+              application_status:
+                status === 'active' || status === 'approved'
+                  ? 'approved'
+                  : status === 'rejected'
+                    ? 'rejected'
+                    : x.application_status,
+              invitation_status:
+                status === 'active' || status === 'approved'
+                  ? 'sent'
+                  : status === 'rejected'
+                    ? 'not_applicable'
+                    : x.invitation_status,
+            }
+          : x
+      )
     );
     if ((status === 'active' || status === 'approved') && h.admin_email && h.admin_name) {
       const targetEmail = h.admin_email.trim().toLowerCase();
@@ -1779,6 +1825,39 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       created_by: actor.name,
     });
     appendAudit(actor, actionName, 'hospital', h.code, h.status, status, reason, hospitalId);
+    return {
+      ok: true,
+      status,
+      applicationStatus: status === 'active' || status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : undefined,
+      invitationStatus: status === 'active' || status === 'approved' ? 'sent' : 'not_applicable',
+      invitationMessage: status === 'active' || status === 'approved' ? 'Demo mode facility admin profile provisioned locally.' : undefined,
+    };
+  };
+
+  const retryFacilityAdminInvite: DataContextValue['retryFacilityAdminInvite'] = async (hospitalId) => {
+    if (!isLive || !supabase) {
+      return { ok: true, invitationStatus: 'sent', invitationMessage: 'Demo mode: administrator invitation simulated.' };
+    }
+    try {
+      const { data: fnData, error: fnErr } = await supabase.functions.invoke('hospital-onboarding', {
+        body: {
+          action: 'retry_invite',
+          hospitalId,
+        },
+      });
+      if (fnErr || fnData?.error) {
+        const msg = await extractEdgeFunctionError(fnErr, fnData);
+        return { ok: false, error: msg };
+      }
+      await refreshData();
+      return {
+        ok: true,
+        invitationStatus: fnData?.invitationStatus ? String(fnData.invitationStatus) : undefined,
+        invitationMessage: fnData?.invitationMessage ? String(fnData.invitationMessage) : undefined,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to retry invitation.' };
+    }
   };
 
   const assignFacilityAdmin: DataContextValue['assignFacilityAdmin'] = (facilityId, params, actor) => {
@@ -2115,6 +2194,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         submitHospitalOnboarding,
         registerHospitalRequest,
         setHospitalStatus,
+        retryFacilityAdminInvite,
         updateHospitalProfile,
         assignFacilityAdmin,
         sendBroadcastNotification,

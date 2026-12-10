@@ -88,7 +88,7 @@ export const AdminOverviewPage: React.FC = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
           label="Participating Facilities"
-          value={`${hospitalFacilities.length} Hospitals / ${clinicFacilities.length} Clinics`}
+          value={`${hospitalFacilities.length} ${hospitalFacilities.length === 1 ? 'Hospital' : 'Hospitals'} / ${clinicFacilities.length} ${clinicFacilities.length === 1 ? 'Clinic' : 'Clinics'}`}
           subtext={`${activeHospitals.length} active • ${pendingApplications.length} pending • ${suspendedFacilities.length} suspended${DATA_MODE !== 'supabase' ? ' (DEMO)' : ''}`}
           icon={Building2}
           tone="navy"

@@ -216,6 +216,73 @@ export const AiAssistantPage: React.FC<{ mode: 'hospital' | 'admin' }> = ({ mode
     }
   };
 
+  const renderInlineMarkdown = (text: string): React.ReactNode[] => {
+    const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return parts.map((part, idx) => {
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        return (
+          <strong key={idx} className="font-semibold text-[#142C49]">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        return (
+          <code key={idx} className="px-1 py-0.5 rounded bg-slate-200/70 font-mono text-[11px] text-[#142C49]">
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+  };
+
+  const renderFormattedMarkdown = (content: string) => {
+    const lines = content.split(/\r?\n/);
+    return (
+      <div className="space-y-1.5 font-sans leading-relaxed">
+        {lines.map((line, i) => {
+          const trimmed = line.trim();
+          if (!trimmed) return <div key={i} className="h-1" />;
+          if (/^---+$/.test(trimmed)) return <hr key={i} className="border-slate-200 my-1.5" />;
+          if (trimmed.startsWith('### ')) {
+            return (
+              <h4 key={i} className="text-xs font-bold text-[#142C49] pt-1">
+                {renderInlineMarkdown(trimmed.slice(4))}
+              </h4>
+            );
+          }
+          if (trimmed.startsWith('## ') || trimmed.startsWith('# ')) {
+            const titleText = trimmed.replace(/^#{1,3}\s+/, '');
+            return (
+              <h3 key={i} className="text-[13px] font-bold text-[#142C49] pt-1">
+                {renderInlineMarkdown(titleText)}
+              </h3>
+            );
+          }
+          if (/^[-*•]\s+/.test(trimmed)) {
+            return (
+              <div key={i} className="flex items-start gap-2 pl-1">
+                <span className="text-[#087F75] font-bold">•</span>
+                <span>{renderInlineMarkdown(trimmed.replace(/^[-*•]\s+/, ''))}</span>
+              </div>
+            );
+          }
+          if (/^\d+\.\s+/.test(trimmed)) {
+            const match = trimmed.match(/^(\d+\.)\s+(.*)$/);
+            return (
+              <div key={i} className="flex items-start gap-2 pl-1">
+                <span className="font-semibold text-[#142C49]">{match?.[1]}</span>
+                <span>{renderInlineMarkdown(match?.[2] ?? trimmed)}</span>
+              </div>
+            );
+          }
+          return <p key={i}>{renderInlineMarkdown(trimmed)}</p>;
+        })}
+      </div>
+    );
+  };
+
   const statusBadge =
     aiStatus === 'live_ai'
       ? { label: 'Live AI (Gemini)', cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' }
@@ -224,9 +291,9 @@ export const AiAssistantPage: React.FC<{ mode: 'hospital' | 'admin' }> = ({ mode
       : { label: 'AI Unavailable', cls: 'bg-red-500/20 text-red-200 border-red-400/40' };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-8.5rem)] bg-white border border-slate-200 rounded-md shadow-card overflow-hidden">
+    <div className="flex flex-col min-h-[520px] h-[calc(100vh-9.5rem)] bg-white border border-slate-200 rounded-md shadow-card overflow-hidden">
       {/* Header */}
-      <div className="px-5 py-3.5 bg-[#142C49] text-white flex flex-wrap items-center justify-between gap-3">
+      <div className="shrink-0 px-5 py-3.5 bg-[#142C49] text-white flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded bg-[#087F75] flex items-center justify-center">
             <Bot className="w-5 h-5" />
@@ -290,7 +357,11 @@ export const AiAssistantPage: React.FC<{ mode: 'hospital' | 'admin' }> = ({ mode
                   : 'bg-[#F4F6F9] border border-slate-200 text-[#142C49]'
               }`}
             >
-              <div className="whitespace-pre-wrap font-sans">{m.content}</div>
+              {m.role === 'assistant' ? (
+                renderFormattedMarkdown(m.content)
+              ) : (
+                <div className="whitespace-pre-wrap font-sans">{m.content}</div>
+              )}
 
               {/* Structured Table */}
               {m.table && m.table.rows.length > 0 && (

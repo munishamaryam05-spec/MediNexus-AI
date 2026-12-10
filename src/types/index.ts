@@ -99,6 +99,10 @@ export interface Hospital {
   is_demo_record?: boolean;
   status_remarks?: string;
   status: HospitalStatus;
+  application_status?: 'pending' | 'under_review' | 'info_required' | 'approved' | 'rejected';
+  invitation_status?: 'not_applicable' | 'sent' | 'already_registered' | 'failed' | 'pending';
+  invited_admin_user_id?: string | null;
+  invited_at?: string | null;
   participating_since: string;
   last_sync_at: string;
   notes?: string;

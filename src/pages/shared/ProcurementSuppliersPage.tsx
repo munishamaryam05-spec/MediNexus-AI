@@ -19,6 +19,7 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
 }) => {
   const { user } = useAuth();
   const {
+    isLive,
     predictions,
     suppliers,
     supplierMedicines,
@@ -427,7 +428,9 @@ export const ProcurementSuppliersPage: React.FC<{ isAdminScope?: boolean; tab?: 
           <div className="p-4 text-xs text-slate-500">
             {paymentEnabled
               ? 'No payment transactions recorded yet.'
-              : 'No payment transactions in Demo Mode (live Supabase + Razorpay Test Mode required).'}
+              : isLive
+                ? 'Razorpay Test Payments are disabled in this live environment (VITE_ENABLE_TEST_PAYMENTS=false).'
+                : 'No payment transactions in Demo Mode (live Supabase + Razorpay Test Mode required).'}
           </div>
         ) : (
           <table className="w-full text-left border-collapse text-xs">

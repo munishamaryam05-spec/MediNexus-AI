@@ -47,6 +47,7 @@ export const HospitalManagementPage: React.FC = () => {
     transfers,
     profiles,
     setHospitalStatus,
+    retryFacilityAdminInvite,
     registerHospitalRequest,
     assignFacilityAdmin,
   } = useData();
@@ -61,7 +62,10 @@ export const HospitalManagementPage: React.FC = () => {
   const [pharmacyFilter, setPharmacyFilter] = useState<'all' | 'yes' | 'no'>('all');
   const [participationFilter, setParticipationFilter] = useState<'all' | 'participating' | 'profile_only'>('all');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [inviteNotice, setInviteNotice] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submittingStatus, setSubmittingStatus] = useState(false);
+  const [retryingInviteId, setRetryingInviteId] = useState<string | null>(null);
 
   // Facility Profile & Admin Assignment Modal
   const [selectedFacilityId, setSelectedFacilityId] = useState<string | null>(null);
@@ -164,7 +168,7 @@ export const HospitalManagementPage: React.FC = () => {
 
   const selectedFacility = hospitals.find((h) => h.id === selectedFacilityId) ?? null;
 
-  const handleConfirmStatusChange = (e: React.FormEvent) => {
+  const handleConfirmStatusChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!confirmAction) return;
     if (!remarks.trim()) {
@@ -172,12 +176,84 @@ export const HospitalManagementPage: React.FC = () => {
       return;
     }
     setErrorMsg(null);
-    setHospitalStatus(confirmAction.facility.id, confirmAction.nextStatus, remarks.trim(), actor);
-    setFeedback(
-      `${confirmAction.facility.name} updated from ${confirmAction.facility.status.toUpperCase()} to ${confirmAction.nextStatus.toUpperCase()}.`
+    setFeedback(null);
+    setInviteNotice(null);
+    setSubmittingStatus(true);
+    try {
+      const res = await setHospitalStatus(confirmAction.facility.id, confirmAction.nextStatus, remarks.trim(), actor);
+      if (!res.ok) {
+        setErrorMsg(res.error ?? 'Failed to update facility status.');
+        return;
+      }
+      const nextStatusLabel = (res.status ?? confirmAction.nextStatus).toUpperCase();
+      const appStatusSuffix = res.applicationStatus ? ` (Application: ${res.applicationStatus.toUpperCase()})` : '';
+      setFeedback(
+        `${confirmAction.facility.name} updated from ${confirmAction.facility.status.toUpperCase()} to ${nextStatusLabel}${appStatusSuffix}.`
+      );
+      if (res.invitationStatus && res.invitationStatus !== 'not_applicable') {
+        setInviteNotice({
+          tone: res.invitationStatus === 'failed' ? 'warning' : 'success',
+          text:
+            res.invitationStatus === 'failed'
+              ? `Invitation Status: FAILED — ${res.invitationMessage || 'First-admin email invitation could not be sent.'} (Facility approval remains active.)`
+              : `Invitation Status: ${res.invitationStatus.toUpperCase()} — ${res.invitationMessage || 'Administrator invitation processed.'}`,
+        });
+      }
+      setConfirmAction(null);
+      setRemarks('');
+    } finally {
+      setSubmittingStatus(false);
+    }
+  };
+
+  const handleRetryInvite = async (h: Hospital) => {
+    setErrorMsg(null);
+    setInviteNotice(null);
+    setRetryingInviteId(h.id);
+    try {
+      const res = await retryFacilityAdminInvite(h.id);
+      if (!res.ok) {
+        setErrorMsg(res.error ?? 'Failed to retry administrator invitation.');
+        return;
+      }
+      setInviteNotice({
+        tone: res.invitationStatus === 'failed' ? 'warning' : 'success',
+        text:
+          res.invitationStatus === 'failed'
+            ? `Invitation Status (${h.code}): FAILED — ${res.invitationMessage || 'SMTP/email delivery failed.'}`
+            : `Invitation Status (${h.code}): ${(res.invitationStatus ?? 'sent').toUpperCase()} — ${res.invitationMessage || 'Administrator invited.'}`,
+      });
+    } finally {
+      setRetryingInviteId(null);
+    }
+  };
+
+  const renderInvitationBadge = (h: Hospital) => {
+    const inv = h.invitation_status;
+    if (!inv) return <span className="text-[11px] text-slate-400">—</span>;
+    const classes =
+      inv === 'sent' || inv === 'already_registered'
+        ? 'bg-[#EAF4F2] text-[#087F75] border-[#087F75]/30'
+        : inv === 'failed'
+          ? 'bg-[#FEF3EB] text-[#D97736] border-[#D97736]/30'
+          : inv === 'not_applicable'
+            ? 'bg-slate-100 text-slate-500 border-slate-300'
+            : 'bg-slate-50 text-slate-600 border-slate-200';
+    const label =
+      inv === 'sent'
+        ? 'INVITE SENT'
+        : inv === 'already_registered'
+          ? 'ADMIN LINKED'
+          : inv === 'failed'
+            ? 'INVITE FAILED'
+            : inv === 'not_applicable'
+              ? 'N/A'
+              : 'PENDING INVITE';
+    return (
+      <span className={`px-2 py-0.5 rounded border text-[10px] font-semibold uppercase whitespace-nowrap ${classes}`}>
+        {label}
+      </span>
     );
-    setConfirmAction(null);
-    setRemarks('');
   };
 
   const handleAdminRegisterSubmit = (e: React.FormEvent) => {
@@ -296,6 +372,17 @@ export const HospitalManagementPage: React.FC = () => {
           {feedback}
         </div>
       )}
+      {inviteNotice && (
+        <div
+          className={`p-3 rounded border text-xs font-semibold ${
+            inviteNotice.tone === 'warning'
+              ? 'bg-[#FEF3EB] border-[#D97736]/30 text-[#D97736]'
+              : 'bg-[#EAF4F2] border-[#087F75]/30 text-[#087F75]'
+          }`}
+        >
+          {inviteNotice.text}
+        </div>
+      )}
       {errorMsg && (
         <div className="p-3 rounded bg-red-50 border border-red-200 text-xs font-semibold text-[#D84F54]">
           {errorMsg}
@@ -381,6 +468,7 @@ export const HospitalManagementPage: React.FC = () => {
                     <th className="py-3 px-3">Pharmacy &amp; Capacity</th>
                     <th className="py-3 px-3">Last Sync</th>
                     <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3">Invitation</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -429,6 +517,21 @@ export const HospitalManagementPage: React.FC = () => {
                             {h.status.replace(/_/g, ' ')}
                           </span>
                         </td>
+                        <td className="py-3 px-3">
+                          <div className="flex items-center gap-1.5">
+                            {renderInvitationBadge(h)}
+                            {h.status === 'active' && h.invitation_status === 'failed' && (
+                              <button
+                                type="button"
+                                disabled={retryingInviteId === h.id}
+                                onClick={() => void handleRetryInvite(h)}
+                                className="px-2 py-0.5 rounded border border-[#D97736] text-[#D97736] hover:bg-[#FEF3EB] text-[10px] font-semibold disabled:opacity-50"
+                              >
+                                {retryingInviteId === h.id ? 'Retrying...' : 'Retry Invite'}
+                              </button>
+                            )}
+                          </div>
+                        </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                           <button
                             type="button"
@@ -437,6 +540,30 @@ export const HospitalManagementPage: React.FC = () => {
                           >
                             <Eye className="w-3.5 h-3.5" /> Profile
                           </button>
+                          {['pending', 'under_review', 'info_required'].includes(h.status) && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmAction({ facility: h, nextStatus: 'active', label: 'Approve & Activate Facility' });
+                                  setRemarks('License, credentials, and network compliance verified by Central Admin.');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#087F75] text-white font-semibold"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmAction({ facility: h, nextStatus: 'rejected', label: 'Reject Application' });
+                                  setRemarks('');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#D84F54] text-[#D84F54] font-semibold"
+                              >
+                                <XCircle className="w-3.5 h-3.5" /> Reject
+                              </button>
+                            </>
+                          )}
                           {h.status === 'active' && (
                             <button
                               type="button"
@@ -540,7 +667,7 @@ export const HospitalManagementPage: React.FC = () => {
                         {h.application_id ?? h.code} • {h.city}, {h.state}
                       </div>
                     </td>
-                    <td className="py-3 px-3 capitalize font-semibold">{h.facility_type ?? 'hospital'}</td>
+                    <td className="py-3 px-3 uppercase font-semibold">{h.facility_type === 'clinic' ? 'CLINIC' : 'HOSPITAL'}</td>
                     <td className="py-3 px-3">
                       <div className="font-mono text-[11px]">{h.license_number}</div>
                       <div className="text-[11px] text-slate-500">{h.admin_name ?? h.contact_email}</div>
@@ -744,11 +871,20 @@ export const HospitalManagementPage: React.FC = () => {
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setConfirmAction(null)} className="px-3 py-1.5 rounded border border-slate-300 text-slate-700 font-semibold">
+              <button
+                type="button"
+                disabled={submittingStatus}
+                onClick={() => setConfirmAction(null)}
+                className="px-3 py-1.5 rounded border border-slate-300 text-slate-700 font-semibold disabled:opacity-50"
+              >
                 Cancel
               </button>
-              <button type="submit" className="px-3 py-1.5 rounded bg-[#142C49] text-white font-semibold">
-                Confirm &amp; Log Audit
+              <button
+                type="submit"
+                disabled={submittingStatus}
+                className="px-3 py-1.5 rounded bg-[#142C49] text-white font-semibold disabled:opacity-60"
+              >
+                {submittingStatus ? 'Processing...' : <>Confirm &amp; Log Audit</>}
               </button>
             </div>
           </form>
@@ -776,7 +912,9 @@ export const HospitalManagementPage: React.FC = () => {
               <div className="p-3.5 rounded bg-slate-50 border border-slate-200 space-y-1.5">
                 <div className="font-bold text-[#142C49]">General Information</div>
                 <div><strong>Facility ID:</strong> <span className="font-mono">{selectedFacility.id}</span></div>
-                <div><strong>Type:</strong> <span className="capitalize">{selectedFacility.facility_type ?? 'hospital'}</span></div>
+                <div><strong>Type:</strong> <span className="uppercase font-semibold">{selectedFacility.facility_type === 'clinic' ? 'CLINIC' : 'HOSPITAL'}</span></div>
+                <div><strong>Approval Status:</strong> <span className="uppercase">{selectedFacility.status}</span>{selectedFacility.application_status ? ` (Application: ${selectedFacility.application_status.toUpperCase()})` : ''}</div>
+                <div className="flex items-center gap-1.5"><strong>Invitation Status:</strong> {renderInvitationBadge(selectedFacility)}</div>
                 <div><strong>License:</strong> <span className="font-mono">{selectedFacility.license_number}</span></div>
                 <div><strong>Address:</strong> {selectedFacility.address ? `${selectedFacility.address}, ` : ''}{selectedFacility.city}, {selectedFacility.state}, {selectedFacility.country ?? 'India'}</div>
                 <div><strong>Contact:</strong> {selectedFacility.contact_email} • {selectedFacility.contact_phone}</div>

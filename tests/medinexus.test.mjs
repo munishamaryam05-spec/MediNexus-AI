@@ -996,3 +996,54 @@ test('Async onboarding awaits server validation, parses clinic metadata, and avo
   assert.match(dataCtxSrc, /existingCrit\?\.id/);
 });
 
+// 33. Hospital Management Directory Approve/Reject, Separate Invitation Status & Clinic Metadata Persistence
+test('HospitalManagementPage exposes Approve/Reject for pending facilities, separate invitation status, and persistent CLINIC labels', () => {
+  const hospMgmt = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/pages/admin/HospitalManagementPage.tsx'),
+    'utf8'
+  );
+  const dataCtxSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/contexts/DataContext.tsx'),
+    'utf8'
+  );
+  const sbSvcSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/supabaseDataService.ts'),
+    'utf8'
+  );
+
+  // Directory table shows Approve & Reject for pending facilities, Profile for all, Suspend only for active
+  assert.match(hospMgmt, /<th className="py-3 px-3">Invitation<\/th>/);
+  assert.match(hospMgmt, /renderInvitationBadge\(h\)/);
+  assert.match(hospMgmt, /Retry Invite/);
+  assert.match(hospMgmt, /setConfirmAction\(\{ facility: h, nextStatus: 'active', label: 'Approve & Activate Facility' \}\)/);
+  assert.match(hospMgmt, /setConfirmAction\(\{ facility: h, nextStatus: 'rejected', label: 'Reject Application' \}\)/);
+  assert.match(hospMgmt, /h\.facility_type === 'clinic' \? 'CLINIC' : 'HOSPITAL'/);
+
+  // DataContext returns review & retry_invite results from hospital-onboarding Edge Function
+  assert.match(dataCtxSrc, /action:\s*'review'/);
+  assert.match(dataCtxSrc, /action:\s*'retry_invite'/);
+  assert.match(dataCtxSrc, /invitationStatus:/);
+
+  // supabaseDataService merges hospital_onboarding_applications so clinic type & invite status survive approval
+  assert.match(sbSvcSrc, /hospital_onboarding_applications/);
+  assert.match(sbSvcSrc, /app\?\.facility_type === 'clinic'/);
+  assert.match(sbSvcSrc, /invitation_status:\s*invitationStatus/);
+});
+
+// 34. Audit Polish Fixes: Notifications Empty State, AI Markdown & Zero-Stock Context, Razorpay Live Copy, Overview Pluralization
+test('Notifications empty state, AI markdown renderer & zero-stock context, Razorpay live disabled message, and overview pluralization are fixed', () => {
+  const notifSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/NotificationsAuditPage.tsx'), 'utf8');
+  const aiPageSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/AiAssistantPage.tsx'), 'utf8');
+  const aiFnSrc = fs.readFileSync(path.resolve(process.cwd(), 'supabase/functions/ai-assistant/index.ts'), 'utf8');
+  const procSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/shared/ProcurementSuppliersPage.tsx'), 'utf8');
+  const overviewSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/admin/AdminOverviewPage.tsx'), 'utf8');
+
+  assert.match(notifSrc, /No Active Notifications or Alerts/);
+  assert.match(aiPageSrc, /renderFormattedMarkdown/);
+  assert.match(aiPageSrc, /min-h-\[520px\]/);
+  assert.match(aiFnSrc, /zero_stock_medicines/);
+  assert.match(aiFnSrc, /medicine_name:/);
+  assert.match(procSrc, /Razorpay Test Payments are disabled in this live environment/);
+  assert.match(overviewSrc, /clinicFacilities\.length === 1 \? 'Clinic' : 'Clinics'/);
+});
+
