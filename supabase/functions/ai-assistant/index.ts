@@ -110,7 +110,7 @@ Deno.serve(async (req) => {
       supabase.from('hospitals').select('id, name, city, status').limit(30),
       supabase
         .from('medicines')
-        .select('id, sku, generic_name, brand_name, strength, dosage_form, category, unit, clinical_criticality')
+        .select('id, sku, generic_name, brand_name, strength, dosage_form, category, unit')
         .limit(80),
       effectiveHospitalId
         ? supabase
